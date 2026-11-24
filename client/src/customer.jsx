@@ -1,0 +1,637 @@
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import { dateTime, label, loadRazorpay, money } from './api'
+import { useResource, useSession } from './session'
+
+const CartContext = createContext(null)
+
+export function CartProvider({ scope, children }) {
+  const key = 'common-basket-cart:' + scope
+  const [entries, setEntries] = useState(() => {
+    if (!scope) return []
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) || '[]')
+      return Array.isArray(stored) ? stored.filter(item => typeof item.id === 'string' && Number.isInteger(item.quantity) && item.quantity > 0) : []
+    } catch { return [] }
+  })
+  useEffect(() => {
+    if (!scope) return
+    try { localStorage.setItem(key, JSON.stringify(entries)) } catch { /* The basket stays available in this tab. */ }
+  }, [scope, key, entries])
+  function change(product, amount) {
+    setEntries(previous => {
+      const entry = previous.find(item => item.id === product.id)
+      if (!entry && previous.length >= 30) return previous
+      const quantity = Math.max(0, Math.min(100, product.available, (entry?.quantity ?? 0) + amount))
+      if (!quantity) return previous.filter(item => item.id !== product.id)
+      const next = { ...product, quantity }
+      return entry ? previous.map(item => item.id === product.id ? next : item) : [...previous, next]
+    })
+  }
+  return <CartContext.Provider value={{ entries, change, replace: setEntries, clear: () => setEntries([]) }}>{children}</CartContext.Provider>
+}
+
+export const useCart = () => useContext(CartContext)
+
+function Feedback({ resource, loading = 'Loading…' }) {
+  if (resource.loading) return <p role="status" className="muted">{loading}</p>
+  if (!resource.error) return null
+  return <div className="feedback" role="alert"><p>{resource.error}</p><button className="button button-outline" onClick={resource.reload}>Try again</button></div>
+}
+
+function Quantity({ product, quantity, change }) {
+  return quantity ? <div className="quantity" aria-label={`Quantity for ${product.name}`}>
+    <button type="button" aria-label={`Remove one ${product.name}`} onClick={() => change(product, -1)}>−</button>
+    <span aria-live="polite">{quantity}</span>
+    <button type="button" disabled={quantity >= Math.min(100, product.available)}
+      aria-label={`Add one ${product.name}`} onClick={() => change(product, 1)}>+</button>
+  </div> : <button className="button button-dark" disabled={!product.available}
+    aria-label={`Add ${product.name} to basket`} onClick={() => change(product, 1)}>{product.available ? 'Add to basket' : 'Out of stock'}</button>
+}
+
+export function Address() {
+  const { api, session, updateUser } = useSession()
+  const navigate = useNavigate()
+  const { state } = useLocation()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const user = session.user
+  return <div className="page inner-page form-page">
+    <Link className="back-link" to="/shop">Back to shop</Link>
+    <h1>Set your pickup area</h1>
+    <p className="muted">Your address helps us match you to a nearby pickup point.</p>
+    <form className="panel stack" onSubmit={async event => {
+      event.preventDefault()
+      const { name, ...address } = Object.fromEntries(new FormData(event.currentTarget))
+      setBusy(true); setError('')
+      try {
+        const result = await api('/users/me/address', { method: 'PATCH', body: { name, address } })
+        updateUser(result.user)
+        navigate(state?.returnToProduct ?? '/shop', { replace: true })
+      } catch (failure) { setError(failure.message) }
+      finally { setBusy(false) }
+    }}>
+      <label>Full name<input name="name" defaultValue={user.name} autoComplete="name" maxLength={120} required /></label>
+      <label>Address line<input name="line" defaultValue={user.address?.line} autoComplete="address-line1" maxLength={250} required /></label>
+      <div className="form-row">
+        <label>Area<input name="area" defaultValue={user.address?.area} autoComplete="address-level3" maxLength={120} required /></label>
+        <label>City<input name="city" defaultValue={user.address?.city} autoComplete="address-level2" maxLength={120} required /></label>
+      </div>
+      <label>Pincode<input name="pincode" defaultValue={user.address?.pincode} autoComplete="postal-code" maxLength={6} inputMode="numeric" pattern="[0-9]{6}" required /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : 'Save address and shop'}</button>
+    </form>
+  </div>
+}
+
+export function Shop() {
+  const { session, live } = useSession()
+  const { entries, change } = useCart()
+  const [filters, setFilters] = useSearchParams()
+  const search = filters.get('search') ?? ''
+  const category = filters.get('category') ?? ''
+  const pageValue = Number(filters.get('page'))
+  const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
+  const [searchInput, setSearchInput] = useState(search)
+  const shopPath = filters.size ? `/shop?${filters}` : '/shop'
+  function updateFilters(search, category, page = 1) {
+    setFilters({ ...(search && { search }), ...(category && { category }), ...(page > 1 && { page: String(page) }) })
+  }
+  useEffect(() => { setSearchInput(search) }, [search])
+  const hasAddress = Boolean(session.user.address?.pincode)
+  const pickup = useResource(hasAddress ? '/pickup-points/me' : null)
+  const servable = Boolean(pickup.data?.pickupPoint)
+  const categories = useResource(servable ? '/categories?limit=100' : null)
+  const query = new URLSearchParams({ page: String(page), limit: '12', ...(search && { search }), ...(category && { categoryId: category }) })
+  const products = useResource(servable ? '/products?' + query : null)
+  const batch = useResource(servable ? '/batches/current' : null)
+  const reloadBatch = batch.reload
+  useEffect(() => { if (live?.type === 'batch') reloadBatch() }, [live, reloadBatch])
+
+  return <div className="page inner-page">
+    <div className="page-heading"><div><h1>Shop essentials</h1><p className="muted">{pickup.data?.pickupPoint?.name || 'Find stock at your local pickup point.'}</p></div>
+      {hasAddress && <Link className="button button-outline" to="/address">Change pickup address</Link>}</div>
+    <Feedback resource={pickup} loading="Checking your pickup point…" />
+    {!hasAddress || (pickup.data && !servable) ? <div className="panel empty">
+      <span className="icon-tile"><span className="pin" aria-hidden="true" /></span>
+      <h2>{hasAddress ? 'This pincode isn’t served' : 'Find your neighborhood pickup'}</h2>
+      <p className="muted">Add an address in a served area to see available products.</p>
+      <Link className="button button-dark" to="/address">{hasAddress ? 'Change address' : 'Add address'}</Link>
+    </div> : null}
+    {servable && <>
+      <div className="shop-tools">
+        <form className="search" role="search" onSubmit={event => { event.preventDefault(); updateFilters(searchInput.trim(), category) }}>
+          <label className="visually-hidden" htmlFor="product-search">Search products</label>
+          <input id="product-search" placeholder="Search products" maxLength={80} value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+          <button className="button button-outline">Search</button>
+          {search && <button type="button" className="text-button" onClick={() => updateFilters('', category)}>Clear</button>}
+        </form>
+        <label className="select-label"><span className="visually-hidden">Category</span><select value={category} onChange={event => updateFilters(search, event.target.value)}>
+          <option value="">All categories</option>
+          {categories.data?.items.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}
+        </select></label>
+      </div>
+      {batch.data && <BatchProgress result={batch.data} />}
+      <Feedback resource={products} loading="Loading local stock…" />
+      {products.data?.items.length === 0 && <div className="panel empty"><h2>{search || category ? 'No matching products' : 'Stock will appear here'}</h2>
+        <p className="muted">{search || category ? 'Try a different search or category.' : 'This pickup point has no listed products yet.'}</p></div>}
+      {Boolean(products.data?.items.length) && <div className="product-grid">
+        {products.data.items.map(product => <article className="product-card" key={product.id}>
+          <ProductImage key={product.imageUrl} product={product} lazy />
+          <div className="product-copy">
+            <span className="muted product-category">{product.categoryName}</span>
+            <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }}>{product.name}</Link></h2>
+            {product.description && <p className="muted">{product.description}</p>}
+            <div className="product-meta"><strong>{money(product.pricePaise)}</strong><span className="muted">{product.available ? `${product.available} available` : 'Out of stock'}</span></div>
+            <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} />
+          </div>
+        </article>)}
+      </div>}
+      <Pagination data={products.data} page={page} change={next => updateFilters(search, category, next)} />
+    </>}
+  </div>
+}
+
+function ProductImage({ product, lazy = false }) {
+  const [failed, setFailed] = useState(false)
+  return <div className="product-image">
+    {product.imageUrl && !failed
+      ? <img src={product.imageUrl} alt={product.name} loading={lazy ? 'lazy' : undefined} onError={() => setFailed(true)} />
+      : <span className="bag-icon" aria-hidden="true" />}
+  </div>
+}
+
+export function ProductDetail() {
+  const { productId } = useParams()
+  const { state } = useLocation()
+  const { session } = useSession()
+  const { entries, change } = useCart()
+  const hasAddress = Boolean(session.user.address?.pincode)
+  const detail = useResource(hasAddress ? `/products/${encodeURIComponent(productId)}` : null)
+  const product = detail.data
+  const quantity = entries.find(entry => entry.id === productId)?.quantity
+
+  return <div className="page inner-page">
+    <Link className="back-link" to={state?.shopPath ?? '/shop'}>Back to shop</Link>
+    {!hasAddress && <div className="panel empty"><h1>Set your pickup area</h1>
+      <p className="muted">Add an address to check local stock for this product.</p>
+      <Link className="button button-dark" to="/address" state={{ returnToProduct: `/shop/products/${productId}` }}>Add address</Link>
+    </div>}
+    <Feedback resource={detail} loading="Checking local stock…" />
+    {detail.error && <Link to="/address">Change pickup address</Link>}
+    {product && <article className="panel product-detail">
+      <ProductImage key={product.imageUrl} product={product} />
+      <div className="stack product-detail-copy">
+        <span className="muted product-category">{product.categoryName}</span>
+        <h1>{product.name}</h1>
+        {product.description && <p className="product-description">{product.description}</p>}
+        <div className="product-meta"><strong>{money(product.pricePaise)}</strong><span className="muted">
+          {product.available ? `${product.available} available at your warehouse` : 'Out of stock at your warehouse'}
+        </span></div>
+        <Quantity product={product} quantity={quantity} change={change} />
+        {quantity > 0 && <Link to="/cart">View basket</Link>}
+      </div>
+    </article>}
+  </div>
+}
+
+function BatchProgress({ result }) {
+  const metric = result.thresholdConfig?.metric
+  const target = result.thresholdConfig?.value
+  const points = result.batch
+  const progress = ({ CUSTOMERS: points?.customerCount, ORDERS: points?.orderCount, VALUE_PAISE: points?.totalPaise })[metric] ?? 0
+  if (!target) return null
+  const units = metric === 'CUSTOMERS' ? 'customers' : 'orders'
+  return <aside className="batch-progress">
+    <div><strong>Next pickup batch</strong><span>{metric === 'VALUE_PAISE' ? `${money(progress)} of ${money(target)}` : `${progress} of ${target} ${units}`}</span></div>
+    <progress aria-label="Progress toward the next pickup batch" value={Math.min(progress, target)} max={target} />
+  </aside>
+}
+
+function Pagination({ data, page, change }) {
+  if (!data || data.total <= data.limit) return null
+  const pages = Math.ceil(data.total / data.limit)
+  return <nav className="pagination" aria-label="Pages">
+    <button className="button button-outline" disabled={page === 1} onClick={() => change(page - 1)}>Previous</button>
+    <span>Page {page} of {pages}</span>
+    <button className="button button-outline" disabled={page >= pages} onClick={() => change(page + 1)}>Next</button>
+  </nav>
+}
+
+export function Cart() {
+  const { entries, change, clear } = useCart()
+  const { api, session } = useSession()
+  const navigate = useNavigate()
+  const reorder = useLocation().state?.reorder
+  const pickup = useResource(session.user.address ? '/pickup-points/me' : null)
+  const history = useResource('/orders/my?limit=10')
+  const pending = history.data?.items.find(order => order.paymentStatus === 'PENDING')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const checkout = useRef(null)
+  const subtotal = entries.reduce((total, entry) => total + entry.pricePaise * entry.quantity, 0)
+  async function reserve() {
+    setBusy(true); setError('')
+    const items = entries.map(entry => ({ productId: entry.id, quantity: entry.quantity }))
+    const signature = JSON.stringify(items)
+    if (checkout.current?.signature !== signature) checkout.current = { signature, checkoutKey: crypto.randomUUID() }
+    try {
+      const order = await api('/orders', { method: 'POST', body: { checkoutKey: checkout.current.checkoutKey, items } })
+      clear()
+      navigate('/orders/' + order._id)
+    } catch (failure) { setError(failure.message); history.reload() }
+    finally { setBusy(false) }
+  }
+  return <div className="page inner-page">
+    <div className="page-heading"><div><h1>Your basket</h1><p className="muted">Review your items before you reserve stock.</p></div><Link className="button button-outline" to="/shop">Continue shopping</Link></div>
+    {reorder && entries.length > 0 && <p className="notice" role="status">Reorder items copied at current prices.{reorder.skipped.length > 0 && <> Could not add {reorder.skipped.join(', ')}.</>}</p>}
+    {pending && <div className="notice banner"><span>You already have an unpaid reservation.</span><Link to={'/orders/' + pending._id}>Open reservation</Link></div>}
+    {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
+      : <div className="two-column"><ul className="panel item-list">
+        {entries.map(entry => <li key={entry.id}><div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span></div>
+          <Quantity product={entry} quantity={entry.quantity} change={change} /><strong>{money(entry.pricePaise * entry.quantity)}</strong></li>)}
+      </ul><aside className="panel summary">
+        <h2>Basket summary</h2>
+        <dl><div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
+        <p className="muted">The order page shows the final delivery fee and any wallet credit before payment.</p>
+        <Feedback resource={pickup} />
+        {pickup.data && !pickup.data.pickupPoint && <Link to="/address">Choose a served address</Link>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !pickup.data?.pickupPoint}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
+      </aside></div>}
+  </div>
+}
+
+export function OrderList() {
+  const [page, setPage] = useState(1)
+  const [held, setHeld] = useState(false)
+  const { live } = useSession()
+  const orders = useResource(`/orders/my?limit=10&page=${page}${held ? '&held=true' : ''}`)
+  const { data, reload } = orders
+  useEffect(() => { if (live?.type === 'order') reload() }, [live, reload])
+  useEffect(() => {
+    if (data && page > 1 && (page - 1) * data.limit >= data.total) setPage(Math.max(1, Math.ceil(data.total / data.limit)))
+  }, [data, page])
+  return <div className="page inner-page"><div className="page-heading"><div><h1>My orders</h1><p className="muted">Check payment and pickup status.</p></div><Link className="button button-outline" to="/shop">Shop essentials</Link></div>
+    <div className="filter-buttons" role="group" aria-label="Filter orders">
+      <button type="button" className="button button-outline" aria-pressed={!held} onClick={() => { if (held) { setHeld(false); setPage(1) } }}>All orders</button>
+      <button type="button" className="button button-outline" aria-pressed={held} onClick={() => { if (!held) { setHeld(true); setPage(1) } }}>Held orders</button>
+    </div>
+    <Feedback resource={orders} loading="Loading your orders…" />
+    {orders.data?.items.length === 0 && <div className="panel empty"><h2>{held ? 'No held orders' : 'No orders yet'}</h2>{!held && <Link className="button button-dark" to="/shop">Start shopping</Link>}</div>}
+    {Boolean(orders.data?.items.length) && <ul className="panel item-list order-list">
+      {orders.data.items.map(order => <li key={order._id}><div><Link to={'/orders/' + order._id}>Order #{order._id.slice(-6).toUpperCase()}</Link><span className="muted">{dateTime(order.createdAt)}</span></div>
+        <div className="order-statuses">
+          <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>
+          {order.paymentStatus === 'PAID' && <span className="muted">{order.isHeld ? 'Pickup on hold' : label(order.fulfilmentStatus)}</span>}
+        </div>
+        <strong>{money(order.subtotalPaise + order.deliveryFeePaise)}</strong>
+        {order.paymentStatus !== 'PENDING' && order.items.length > 0 && <Reorder orderId={order._id} />}
+      </li>)}
+    </ul>}
+    <Pagination data={orders.data} page={page} change={setPage} />
+  </div>
+}
+
+function Reorder({ orderId }) {
+  const { api } = useSession()
+  const { entries, replace } = useCart()
+  const navigate = useNavigate()
+  const [preview, setPreview] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  return <div className="order-reorder stack">
+    {!preview && <button type="button" className="button button-outline" disabled={busy} onClick={async () => {
+      setBusy(true); setError('')
+      try { setPreview(await api(`/orders/${orderId}/reorder`, { method: 'POST' })) }
+      catch (failure) { setError(failure.message) }
+      finally { setBusy(false) }
+    }}>{busy ? 'Checking stock…' : 'Reorder'}</button>}
+    {preview && <div className="stack">
+      <div role="status">
+        <p>{preview.items.length ? `${preview.items.length} ${preview.items.length === 1 ? 'product is' : 'products are'} available at current prices.` : 'None of the items from this order are available in the requested quantities.'}</p>
+        {preview.skipped.length > 0 && <p>Could not add {preview.skipped.join(', ')}.</p>}
+        {preview.items.length > 0 && entries.length > 0 && <p>This will replace the items already in your basket.</p>}
+      </div>
+      <div className="order-actions">
+        {preview.items.length > 0 && <button type="button" className="button button-dark" onClick={() => {
+          replace(preview.items.map(({ productId, ...item }) => ({ ...item, id: productId })))
+          navigate('/cart', { state: { reorder: { skipped: preview.skipped } } })
+        }}>{entries.length ? 'Replace basket and review' : 'Review basket'}</button>}
+        <button type="button" className="button button-outline" onClick={() => setPreview(null)}>{preview.items.length ? 'Keep basket as is' : 'Close'}</button>
+      </div>
+    </div>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </div>
+}
+
+const walletLabels = {
+  CHECKOUT_DEBIT: 'Credit used for an order',
+  CHECKOUT_RELEASE: 'Reserved credit returned',
+  DELIVERY_FEE_ADJUSTMENT: 'Delivery fee adjustment',
+  WALLET_CREDIT: 'Credit added'
+}
+
+export function Wallet() {
+  const { live, latestNotification } = useSession()
+  const [transactionPage, setTransactionPage] = useState(1)
+  const [settlementPage, setSettlementPage] = useState(1)
+  const balance = useResource('/wallet')
+  const transactions = useResource(`/wallet/transactions?limit=10&page=${transactionPage}`)
+  const settlements = useResource(`/settlements/my?limit=5&page=${settlementPage}`)
+  const reloadBalance = balance.reload
+  const reloadTransactions = transactions.reload
+  const reloadSettlements = settlements.reload
+  useEffect(() => {
+    if (live?.type === 'order') {
+      reloadBalance()
+      reloadTransactions()
+    }
+  }, [live, reloadBalance, reloadTransactions])
+  useEffect(() => {
+    const type = latestNotification?.type
+    if (type === 'TRIP_SETTLED') {
+      reloadBalance()
+      reloadTransactions()
+    }
+    if (type === 'TRIP_SETTLED' || type?.startsWith('DISPUTE_')) reloadSettlements()
+  }, [latestNotification, reloadBalance, reloadTransactions, reloadSettlements])
+
+  return <div className="page inner-page">
+    <div className="page-heading"><h1>Wallet</h1><Link className="button button-outline" to="/shop">Shop essentials</Link></div>
+    <section className="panel wallet-balance" aria-labelledby="wallet-balance-heading">
+      <h2 id="wallet-balance-heading">Available credit</h2>
+      <Feedback resource={balance} loading="Loading balance…" />
+      {balance.data && <strong>{money(balance.data.balancePaise)}</strong>}
+      <p className="muted">Available credit is applied automatically at checkout.</p>
+    </section>
+    <div className="two-column wallet-grid">
+      <section className="panel wallet-panel" aria-labelledby="wallet-activity-heading">
+        <h2 id="wallet-activity-heading">Wallet activity</h2>
+        <Feedback resource={transactions} loading="Loading wallet activity…" />
+        {transactions.data?.items.length === 0 && <p className="muted">No wallet activity yet.</p>}
+        {Boolean(transactions.data?.items.length) && <ul className="item-list wallet-list">
+          {transactions.data.items.map(entry => <li key={entry._id}>
+            <div><strong>{walletLabels[entry.type] ?? label(entry.type)}</strong><small className="muted">{dateTime(entry.createdAt)}</small>
+              {entry.orderId && <OrderReference id={entry.orderId} />}</div>
+            <strong className="wallet-amount">{entry.amountPaise > 0 ? '+' : ''}{money(entry.amountPaise)}</strong>
+          </li>)}
+        </ul>}
+        <Pagination data={transactions.data} page={transactionPage} change={setTransactionPage} />
+      </section>
+      <section className="panel wallet-panel" aria-labelledby="wallet-fees-heading">
+        <h2 id="wallet-fees-heading">Delivery fee breakdowns</h2>
+        <Feedback resource={settlements} loading="Loading delivery fees…" />
+        {settlements.data?.items.length === 0 && <p className="muted">The breakdown appears once your pickup trip is settled.</p>}
+        {Boolean(settlements.data?.items.length) && <ul className="item-list wallet-list wallet-settlements">
+          {settlements.data.items.map(settlement => <li key={settlement._id}>
+            <div><strong>{dateTime(settlement.createdAt)}</strong>
+              <div className="wallet-order-links">{settlement.orderIds.map(id => <OrderReference key={id} id={id} />)}</div></div>
+            <dl>
+              <div><dt>Delivery fee paid</dt><dd>{money(settlement.paidFeePaise)}</dd></div>
+              <div><dt>Your share of the trip cost</dt><dd>{money(settlement.chargedSharePaise)}</dd></div>
+              <div><dt>Returned to your wallet</dt><dd>{money(settlement.walletCreditPaise)}</dd></div>
+              {Number.isInteger(settlement.savingsPaise) && <div><dt>Actual savings vs. standard delivery</dt><dd>{money(settlement.savingsPaise)}</dd></div>}
+            </dl>
+            <SettlementDispute settlement={settlement} reload={reloadSettlements} />
+          </li>)}
+        </ul>}
+        <Pagination data={settlements.data} page={settlementPage} change={setSettlementPage} />
+      </section>
+    </div>
+  </div>
+}
+
+function SettlementDispute({ settlement, reload }) {
+  const { api } = useSession()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [submitted, setSubmitted] = useState(null)
+  const dispute = settlement.dispute ?? submitted
+
+  if (dispute) return <div className="settlement-dispute">
+    <strong>Fee dispute · {label(dispute.status)}</strong>
+    <p className="case-text">{dispute.message}</p>
+    {dispute.resolution && <div><strong>Admin response</strong><p className="case-text">{dispute.resolution}</p></div>}
+  </div>
+
+  return <div className="settlement-dispute">
+    <button type="button" className="text-button" aria-expanded={open} disabled={busy}
+      onClick={() => { setOpen(!open); setError('') }}>{open ? 'Cancel dispute' : 'Dispute this fee'}</button>
+    {open && <form className="stack" onSubmit={async event => {
+      event.preventDefault()
+      const message = new FormData(event.currentTarget).get('message').trim()
+      if (!message) { setError('Describe the issue with this fee.'); return }
+      setBusy(true); setError('')
+      try {
+        setSubmitted(await api('/disputes', { method: 'POST', body: { settlementId: settlement._id, message } }))
+        reload()
+      } catch (failure) { setError(failure.message); if (failure.status === 409) reload() }
+      finally { setBusy(false) }
+    }}>
+      <label>Describe the issue<textarea name="message" rows={3} maxLength={1000} required /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="button button-dark" disabled={busy}>{busy ? 'Submitting…' : 'Submit dispute'}</button>
+    </form>}
+  </div>
+}
+
+function OrderReference({ id }) {
+  return <Link to={'/orders/' + id}>Order #{id.slice(-6).toUpperCase()}</Link>
+}
+
+const notificationTitles = {
+  BATCH_LOCKED: 'A batch is ready for preparation',
+  DRIVER_TRIP_DISPATCHED: 'Your assigned trip was dispatched',
+  ORDER_PAID: 'Payment confirmed',
+  ORDER_DISPATCHED: 'Your order is on its way to the pickup point',
+  ORDER_ITEM_REFUNDED: 'An unavailable item was refunded',
+  ORDER_CANCELLED: 'An order was cancelled',
+  ORDER_NO_SHOW: 'The pickup window closed',
+  ORDER_RETURNED_TO_WAREHOUSE: 'An order was returned to the warehouse',
+  BATCH_MAX_WAIT: 'A batch reached its maximum wait time',
+  RESERVATION_EXPIRED: 'A stock reservation expired',
+  PAYMENT_REFUND_REQUESTED: 'A payment refund was requested',
+  TRIP_SETTLED: 'Your final delivery fee is ready',
+  DISPUTE_IN_REVIEW: 'Your delivery fee dispute is under review',
+  DISPUTE_RESOLVED: 'Your delivery fee dispute was resolved',
+  DISPUTE_REJECTED: 'Your delivery fee dispute was rejected'
+}
+
+function notificationLink(item, role) {
+  if (item.type === 'BATCH_LOCKED' && ['ADMIN', 'WAREHOUSE_MANAGER'].includes(role)) {
+    return [`/operations/batches${item.batchId ? `?batch=${item.batchId}` : ''}`, 'View batch']
+  }
+  if (item.type === 'DRIVER_TRIP_DISPATCHED' && role === 'DELIVERY') {
+    return [`/operations/trips${item.tripId ? `?trip=${item.tripId}` : ''}`, 'View trip']
+  }
+  if (role !== 'CUSTOMER') return ['/operations', 'View operations']
+  return item.type === 'TRIP_SETTLED' || item.type.startsWith('DISPUTE_') ? ['/wallet', 'View delivery fees'] : ['/orders', 'View orders']
+}
+
+export function Notifications() {
+  const { api, latestNotification, session } = useSession()
+  const [page, setPage] = useState(1)
+  const [unread, setUnread] = useState(false)
+  const [pending, setPending] = useState(null)
+  const [error, setError] = useState('')
+  const notifications = useResource(`/notifications?limit=10&page=${page}&unread=${unread}`)
+  const { data, reload } = notifications
+
+  useEffect(() => {
+    if (latestNotification) reload()
+  }, [latestNotification, reload])
+  useEffect(() => {
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [reload])
+  useEffect(() => {
+    if (data) {
+      const lastPage = Math.max(1, Math.ceil(data.total / data.limit))
+      if (page > lastPage) setPage(lastPage)
+    }
+  }, [data, page])
+
+  async function markRead(id) {
+    setPending(id)
+    setError('')
+    try {
+      await api(`/notifications/${id}/read`, { method: 'PATCH' })
+      reload()
+    } catch (failure) { setError(failure.message) }
+    finally { setPending(null) }
+  }
+
+  return <div className="page inner-page notifications-page">
+    <div className="page-heading"><h1>Notifications</h1></div>
+    <section className="panel" aria-label="Notifications inbox">
+      <div className="filter-buttons" role="group" aria-label="Show notifications">
+        {[[false, 'All'], [true, 'Unread']].map(([value, title]) => <button key={title} type="button"
+          className="button button-outline" aria-pressed={unread === value}
+          onClick={() => { if (unread !== value) { setUnread(value); setPage(1); setError('') } }}>{title}</button>)}
+      </div>
+      <Feedback resource={notifications} loading="Loading notifications…" />
+      {error && <p className="error" role="alert">{error}</p>}
+      {data?.items.length === 0 && <p className="muted">{unread ? 'You’re caught up.' : 'No notifications yet.'}</p>}
+      {Boolean(data?.items.length) && <ul className="item-list notification-list">
+        {data.items.map(item => {
+          const [path, text] = notificationLink(item, session.user.role)
+          return <li key={item._id}>
+          <div>
+            <strong>{notificationTitles[item.type] ?? label(item.type)}</strong>
+            <small className="muted">{dateTime(item.createdAt)} · {item.readAt ? 'Read' : 'Unread'}</small>
+            <Link to={path}>{text}</Link>
+          </div>
+          {!item.readAt && <button className="button button-outline" disabled={Boolean(pending)}
+            onClick={() => markRead(item._id)}>{pending === item._id ? 'Saving…' : 'Mark as read'}</button>}
+        </li>})}
+      </ul>}
+      <Pagination data={data} page={page} change={setPage} />
+    </section>
+  </div>
+}
+
+export function OrderDetail() {
+  const { orderId } = useParams()
+  const { api, live } = useSession()
+  const detail = useResource('/orders/' + orderId)
+  const order = detail.data
+  const reload = detail.reload
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [cancelOrderId, setCancelOrderId] = useState(null)
+  useEffect(() => {
+    if (live?.type === 'order' && live.data.id === orderId) reload()
+  }, [live, orderId, reload])
+  const watchCancellation = order?.paymentStatus === 'PAID' && (order.isHeld || order.fulfilmentStatus === 'IN_OPEN_BATCH')
+  useEffect(() => {
+    if (watchCancellation && live?.type === 'batch') reload()
+  }, [watchCancellation, live, reload])
+  useEffect(() => {
+    if (watchCancellation) {
+      const timer = setInterval(reload, 30_000)
+      return () => clearInterval(timer)
+    }
+  }, [watchCancellation, reload])
+  useEffect(() => {
+    if (order?.paymentStatus !== 'PENDING') return
+    const timer = setInterval(reload, 5000)
+    return () => clearInterval(timer)
+  }, [order?.paymentStatus, reload])
+
+  async function action(fn) {
+    setBusy(true); setError(''); setNote('')
+    try { await fn() }
+    catch (failure) { setError(failure.message) }
+    finally { setBusy(false); reload() }
+  }
+
+  return <div className="page inner-page"><Link className="back-link" to="/orders">All orders</Link>
+    <div className="page-heading"><div><h1>Order #{orderId.slice(-6).toUpperCase()}</h1>{order && <p className="muted">{dateTime(order.createdAt)}</p>}</div>
+      {order && <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>}</div>
+    <Feedback resource={detail} loading="Loading order details…" />
+    {order && <div className="two-column">
+      <div className="stack">
+        <article className="panel"><h2>Pickup</h2>
+          <p><strong>{order.pickupPoint?.name ?? 'Assigned pickup point'}</strong>{order.pickupPoint?.address && <><br />{order.pickupPoint.address}</>}</p>
+          <p className="muted">{label(order.fulfilmentStatus)}</p>
+          {order.isHeld && <p className="notice">Your pickup is on hold. Check again for updates.</p>}
+          {order.pickup?.plannedAt && <p>Planned pickup {dateTime(order.pickup.plannedAt)}</p>}
+          {order.pickupCode && <div className="notice"><strong>Pickup code</strong> <code>{order.pickupCode}</code></div>}
+        </article>
+        <ul className="panel item-list">{order.items.map(item => <li key={item.productId}><div><strong>{item.name}</strong><span className="muted">Quantity {item.quantity}</span></div><strong>{money(item.pricePaise * item.quantity)}</strong></li>)}</ul>
+        {order.paymentStatus !== 'PENDING' && order.items.length > 0 && <Reorder key={orderId} orderId={orderId} />}
+      </div>
+      <aside className="panel summary"><h2>Payment summary</h2>
+        <dl><div><dt>Items subtotal</dt><dd>{money(order.subtotalPaise)}</dd></div>
+          <div><dt>Delivery fee</dt><dd>{money(order.deliveryFeePaise)}</dd></div>
+          <div><dt>Wallet credit applied</dt><dd>{money(order.walletPaise)}</dd></div>
+          <div className="summary-total"><dt>{order.paymentStatus === 'PAID' ? order.gatewayPaise ? 'Paid through Razorpay' : 'Paid from wallet' : 'Due at checkout'}</dt>
+            <dd>{money(order.paymentStatus === 'PAID' && !order.gatewayPaise ? order.walletPaise : order.gatewayPaise)}</dd></div>
+        </dl>
+        {order.refundStatus !== 'NONE' && <p className="notice">Refund status · {label(order.refundStatus)}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        {note && order.paymentStatus === 'PENDING' && <p className="notice" role="status">{note}</p>}
+        {order.fulfilmentStatus === 'CANCELLED' && <p className="notice" role="status">Your order was cancelled.</p>}
+        {order.paymentStatus === 'PAID' && order.fulfilmentStatus !== 'CANCELLED' && <p className="notice" role="status">{['COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus)
+          ? 'Your order was collected.' : 'Payment confirmed. Track your pickup here.'}</p>}
+        {order.fulfilmentStatus === 'DELIVERED' && <Link to="/wallet">View wallet and delivery fees</Link>}
+        {order.cancellation && <div className="order-cancellation stack">
+          {cancelOrderId === orderId ? <>
+            <p>Cancel this order? {order.cancellation.mayKeepDeliveryFee
+              ? 'If this is your last active order in the batch, the delivery fee may be kept.'
+              : 'There is no cancellation fee for this order.'}</p>
+            <div className="order-actions">
+              <button type="button" className="button button-dark" disabled={busy} onClick={() => action(async () => {
+                await api(`/orders/${orderId}/cancel`, { method: 'POST' })
+                setCancelOrderId(null)
+              })}>{busy ? 'Cancelling…' : 'Confirm cancellation'}</button>
+              <button type="button" className="button button-outline" disabled={busy} onClick={() => setCancelOrderId(null)}>Keep order</button>
+            </div>
+          </> : <button type="button" className="button button-outline" disabled={busy} onClick={() => setCancelOrderId(orderId)}>Cancel order</button>}
+        </div>}
+        {order.paymentStatus === 'PENDING' && <div className="stack">
+          <p className="muted">Stock reserved until {dateTime(order.expiresAt)}.</p>
+          <button className="button button-dark" disabled={busy || Date.parse(order.expiresAt) <= Date.now()} onClick={() => action(async () => {
+            const data = await api('/payments/create', { method: 'POST', body: { orderId } })
+            if (!data.checkout) return
+            if (!data.checkout.key.startsWith('rzp_test_')) throw new Error('Expected a Razorpay Test Mode checkout.')
+            const Razorpay = await loadRazorpay()
+            const form = new Razorpay({
+              ...data.checkout, name: 'Common Basket',
+              handler: () => { setNote('Checkout completed. Waiting for payment confirmation.'); reload() },
+              modal: { ondismiss: reload }
+            })
+            form.on('payment.failed', () => setError('The test payment failed. Try checkout again.'))
+            form.open()
+          })}>{busy ? 'Please wait…' : order.gatewayPaise ? 'Open Razorpay test checkout' : 'Confirm order'}</button>
+          <button className="button button-outline" disabled={busy} onClick={reload}>Check payment status</button>
+          <button className="text-button" disabled={busy} onClick={() => action(() => api('/orders/' + orderId + '/cancel', { method: 'POST' }))}>Cancel reservation</button>
+        </div>}
+      </aside>
+    </div>}
+  </div>
+}

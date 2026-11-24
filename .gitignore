@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+android-gateway/.gradle/
+android-gateway/.tools/
+android-gateway/local.properties
+android-gateway/**/build/

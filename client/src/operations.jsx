@@ -1,0 +1,697 @@
+import React, { useEffect, useState } from 'react'
+import { Link, NavLink, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
+import { dateTime, label, money } from './api'
+import { useResource, useSession } from './session'
+
+const sections = {
+  ADMIN: [['overview', 'Overview'], ['catalogue', 'Catalogue'], ['network', 'Warehouses & staff'], ['stock', 'Stock'], ['batches', 'Batches'], ['trips', 'Trips'], ['exceptions', 'Exceptions'], ['disputes', 'Disputes'], ['settings', 'Delivery settings'], ['audit', 'Audit log']],
+  WAREHOUSE_MANAGER: [['stock', 'Stock'], ['batches', 'Batches']],
+  DELIVERY: [['trips', 'Assigned trips']]
+}
+
+const recordId = record => record.id ?? record._id
+const options = records => records.map(record => [recordId(record), record.name])
+const choices = values => values.map(value => [value, label(value)])
+const paise = value => Math.round(Number(value) * 100)
+const field = (name, title, props = {}) => ({ name, title, props })
+const number = (name, title, props) => field(name, title, { type: 'number', ...props })
+const select = (name, title, values, props) => ({ name, title, options: values, props })
+
+function Action({ title, path, method = 'POST', fields = [], payload = value => value, done, confirm, confirmLabel, keepValues = false, changedOnly = false }) {
+  const { api } = useSession()
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState(null)
+  const [confirming, setConfirming] = useState(false)
+  const ready = fields.every(input => !input.options || input.options.length || input.props?.required === false)
+  return <form className={fields.length ? 'stack ops-form' : 'ops-action'} onChange={() => setConfirming(false)} onSubmit={async event => {
+    event.preventDefault()
+    if (busy) return
+    if (confirm && (!confirming || !event.nativeEvent.submitter)) {
+      setFeedback(null)
+      setConfirming(true)
+      return
+    }
+    const form = event.currentTarget
+    setConfirming(false)
+    setFeedback(null)
+    setBusy(true)
+    try {
+      const data = new FormData(form)
+      let body = fields.length ? payload(Object.fromEntries(data), data) : payload(undefined)
+      if (changedOnly) {
+        const original = payload(Object.fromEntries(fields.map(input => [input.name, String(input.props?.defaultValue ?? '')])))
+        body = Object.fromEntries(Object.entries(body).filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(original[name])))
+        if (!Object.keys(body).length) {
+          setFeedback({ message: 'No changes to save.' })
+          return
+        }
+      }
+      const result = await api(path, { method, body })
+      const message = done?.(result)
+      if (!keepValues) form.reset()
+      for (const input of fields) {
+        if (input.clearAfterSave) form.elements.namedItem(input.name).value = ''
+      }
+      setFeedback({ message: typeof message === 'string' ? message : 'Saved.' })
+    } catch (error) {
+      setFeedback({ message: error.message, error: true })
+    } finally { setBusy(false) }
+  }}>
+    {fields.length > 0 && <div className="ops-fields">{fields.map(input => <label key={input.name}>{input.title}
+      {input.options ? <select name={input.name} required {...input.props}>
+        <option value="">Select {input.title.toLowerCase()}</option>
+        {input.options.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+      </select> : input.multiline ? <textarea name={input.name} required {...input.props} /> : <input name={input.name} required {...input.props} />}
+    </label>)}</div>}
+    <div className="ops-confirm">
+      {confirming && <p role="status" className="notice">{confirm}</p>}
+      <div className="ops-inline-actions">
+        <button type="submit" className="button button-dark" disabled={busy || !ready}>{busy ? 'Saving…' : confirming ? (confirmLabel ?? `Confirm ${title.toLowerCase()}`) : title}</button>
+        {confirming && <button type="button" className="button button-outline" onClick={() => setConfirming(false)}>Cancel</button>}
+      </div>
+    </div>
+    {feedback && <p className={feedback.error ? 'error' : 'muted'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+  </form>
+}
+
+function EditRecord({ title, path, item, summary, fields, payload, done, children, allowVisibility = true }) {
+  return <details className="ops-edit">
+    <summary>{item.name} · {item.active ? 'Active' : 'Inactive'}{summary && <small>{summary}</small>}</summary>
+    <Action title={title} path={`${path}/${recordId(item)}`} method="PATCH" fields={fields} payload={payload} done={done} keepValues changedOnly />
+    {children}
+    {allowVisibility && <Visibility item={item} path={path} done={done} />}
+  </details>
+}
+
+function List({ resource, empty = 'No records yet.', children }) {
+  if (resource.loading) return <p role="status">Loading…</p>
+  if (resource.error) return <p role="alert">{resource.error}</p>
+  if (!resource.data?.items.length) return <p className="muted">{empty}</p>
+  return <ul className="item-list ops-list">{resource.data.items.map(item => <li key={recordId(item)}>{children(item)}</li>)}</ul>
+}
+
+function useList(path) {
+  const [page, setPage] = useState(1)
+  const resource = useResource(path + (path.includes('?') ? '&' : '?') + `page=${page}`)
+  return { ...resource, page, setPage }
+}
+
+function Pager({ resource }) {
+  if (!resource.data || resource.data.total <= resource.data.limit) return null
+  const last = Math.ceil(resource.data.total / resource.data.limit)
+  return <nav className="pagination" aria-label="List pages">
+    <button className="button button-outline" disabled={resource.page === 1} onClick={() => resource.setPage(resource.page - 1)}>Previous</button>
+    <span>Page {resource.page} of {last}</span>
+    <button className="button button-outline" disabled={resource.page >= last} onClick={() => resource.setPage(resource.page + 1)}>Next</button>
+  </nav>
+}
+
+function Panel({ title, children }) {
+  return <section className="panel ops-panel"><h2>{title}</h2>{children}</section>
+}
+
+function Overview() {
+  const stats = useResource('/admin/dashboard')
+  if (stats.loading) return <p role="status">Loading overview…</p>
+  if (stats.error) return <p role="alert">{stats.error}</p>
+  return <div className="ops-metrics">{Object.entries({ openBatches: 'Open batches', pendingOrders: 'Pending orders', activeTrips: 'Active trips', unresolvedDisputes: 'Open disputes' }).map(([key, title]) =>
+    <article className="panel" key={key}><h2>{key === 'unresolvedDisputes' ? <Link to="/operations/disputes">{title}</Link> : title}</h2><strong>{stats.data[key]}</strong></article>)}</div>
+}
+
+function categoryFields(item = {}) {
+  return [
+    field('name', 'Category name', { defaultValue: item.name, maxLength: 120, placeholder: 'Personal care' }),
+    field('slug', 'URL name', { defaultValue: item.slug, pattern: '[a-z0-9]+(-[a-z0-9]+)*', placeholder: 'personal-care', maxLength: 80 })
+  ]
+}
+
+function withCurrent(values, id, title) {
+  return id && !values.some(([value]) => value === id) ? [[id, title], ...values] : values
+}
+
+function productFields(categories, item = {}) {
+  return [
+    field('name', 'Product name', { defaultValue: item.name, maxLength: 120 }), field('sku', 'SKU', { defaultValue: item.sku, maxLength: 80 }),
+    select('categoryId', 'Category', withCurrent(categories, item.categoryId, 'Current category'), { defaultValue: item.categoryId }),
+    number('price', 'Price in ₹', { step: '.01', min: '.01', max: 1_000_000, defaultValue: item.pricePaise === undefined ? undefined : item.pricePaise / 100 }),
+    { ...field('description', 'Description', { required: false, maxLength: 2000, rows: 3, defaultValue: item.description }), multiline: true },
+    field('imageUrl', 'Image URL', { required: false, type: 'url', defaultValue: item.imageUrl ?? '' })
+  ]
+}
+
+function productPayload({ name, sku, price, description, imageUrl, categoryId }) {
+  return { name: name.trim(), sku: sku.trim().toUpperCase(), categoryId, pricePaise: paise(price), description: description.trim(), imageUrl: imageUrl.trim() || null }
+}
+
+function Catalogue() {
+  const allCategories = useResource('/admin/categories?limit=100')
+  const categories = useList('/admin/categories')
+  const products = useList('/admin/products')
+  const updateCategories = () => { categories.reload(); allCategories.reload() }
+  const categoryOptions = options(allCategories.data?.items ?? [])
+  return <div className="ops-grid">
+    <Panel title="Categories">
+      <Action title="Add category" path="/admin/categories" fields={categoryFields()} done={updateCategories} />
+      <List resource={categories}>{item => <EditRecord title="Save category" path="/admin/categories" item={item} summary={item.slug} fields={categoryFields(item)} done={updateCategories} />}</List>
+      <Pager resource={categories} />
+    </Panel>
+    <Panel title="Products">
+      <Action title="Add product" path="/admin/products" fields={productFields(categoryOptions)} payload={productPayload} done={products.reload} />
+      <List resource={products}>{item => <EditRecord title="Save product" path="/admin/products" item={item} summary={`${item.sku} · ${money(item.pricePaise)}`} fields={productFields(categoryOptions, item)} payload={productPayload} done={products.reload} />}</List>
+      <Pager resource={products} />
+    </Panel>
+  </div>
+}
+
+function Visibility({ item, path, done }) {
+  return <Action key={String(item.active)} title={item.active ? 'Deactivate' : 'Activate'} method="PATCH" path={`${path}/${recordId(item)}`} payload={() => ({ active: !item.active })} done={done} />
+}
+
+function warehouseFields(item = {}) {
+  return [field('name', 'Name', { defaultValue: item.name, maxLength: 120 }), field('address', 'Address', { defaultValue: item.address, maxLength: 250 })]
+}
+
+const thresholdOptions = [['CUSTOMERS', 'Customers'], ['ORDERS', 'Orders'], ['VALUE_PAISE', 'Order value (₹)']]
+
+function pickupFields(warehouses, item = {}) {
+  const metric = item.thresholdConfig?.metric
+  const amount = item.thresholdConfig?.value
+  return [
+    ...warehouseFields(item),
+    select('warehouseId', 'Warehouse', withCurrent(warehouses, item.warehouseId, 'Current warehouse'), { defaultValue: item.warehouseId }),
+    field('pincodes', 'Pincodes, separated by commas', { defaultValue: item.pincodes?.join(', ') }),
+    number('latitude', 'Latitude', { step: 'any', min: -90, max: 90, defaultValue: item.location?.coordinates[1] }),
+    number('longitude', 'Longitude', { step: 'any', min: -180, max: 180, defaultValue: item.location?.coordinates[0] }),
+    select('metric', 'Batch threshold type', thresholdOptions, { defaultValue: metric }),
+    number('threshold', 'Threshold amount', { min: '.01', step: '.01', defaultValue: metric === 'VALUE_PAISE' ? amount / 100 : amount }),
+    number('feeCap', 'Fee cap (₹)', { min: 0, max: 1_000_000, step: '.01', defaultValue: item.feeCapPaise === undefined ? undefined : item.feeCapPaise / 100 }),
+    number('baselineFee', 'Baseline fee (₹)', { min: 0, max: 1_000_000, step: '.01', defaultValue: item.baselineFeePaise === undefined ? undefined : item.baselineFeePaise / 100 }),
+    number('maxWaitHours', 'Maximum batch wait (hours)', { min: 1, max: 720, defaultValue: item.maxWaitHours ?? 72 })
+  ]
+}
+
+function pickupPayload({ name, address, warehouseId, pincodes, latitude, longitude, metric, threshold, feeCap, baselineFee, maxWaitHours }) {
+  const value = metric === 'VALUE_PAISE' ? paise(threshold) : Number(threshold)
+  if (!Number.isInteger(value)) throw new Error('Use a whole number for a customer or order threshold.')
+  return {
+    name: name.trim(), address: address.trim(), warehouseId,
+    pincodes: pincodes.split(',').map(value => value.trim()).filter(Boolean),
+    location: { coordinates: [Number(longitude), Number(latitude)] }, thresholdConfig: { metric, value },
+    feeCapPaise: paise(feeCap), baselineFeePaise: paise(baselineFee), maxWaitHours: Number(maxWaitHours)
+  }
+}
+
+function staffFields(warehouses, item, ownAccount) {
+  return [
+    field('name', 'Name', { defaultValue: item?.name, maxLength: 120 }),
+    { ...field('phone', item ? 'New phone number (optional)' : 'Phone number', { type: 'tel', required: !item }), clearAfterSave: Boolean(item) },
+    ...(!item ? [field('password', 'Temporary password', { type: 'password', minLength: 12, maxLength: 72, autoComplete: 'new-password' })] : []),
+    ...(!ownAccount ? [select('role', 'Role', choices(['ADMIN', 'WAREHOUSE_MANAGER', 'DELIVERY']), { defaultValue: item?.role })] : []),
+    select('warehouseId', 'Warehouse', withCurrent(warehouses, item?.warehouseId, 'Current warehouse'), { required: false, defaultValue: item?.warehouseId ?? '' })
+  ]
+}
+
+function staffPayload({ name, phone, warehouseId, ...input }) {
+  return { ...input, name: name.trim(), ...(phone.trim() && { phone: phone.trim() }), warehouseId: warehouseId || null }
+}
+
+function PickupAccessibility({ id, status, done }) {
+  return <Action title="Update accessibility" path={`/admin/pickup-points/${id}/accessibility`} method="PATCH" fields={[
+    select('status', 'Accessibility', choices(['ACCESSIBLE', 'INACCESSIBLE', 'PENDING_VERIFICATION']), { defaultValue: status })
+  ]} done={done} />
+}
+
+function Network() {
+  const { session } = useSession()
+  const warehouses = useList('/admin/warehouses')
+  const allWarehouses = useResource('/admin/warehouses?limit=100')
+  const points = useList('/admin/pickup-points')
+  const staff = useList('/admin/staff')
+  const activeWarehouses = options((allWarehouses.data?.items ?? []).filter(item => item.active))
+  const reloadWarehouses = () => { warehouses.reload(); allWarehouses.reload() }
+  return <div className="ops-grid">
+    <Panel title="Warehouses">
+      <Action title="Add warehouse" path="/admin/warehouses" fields={warehouseFields()} done={reloadWarehouses} />
+      <List resource={warehouses}>{item => <EditRecord title="Save warehouse" path="/admin/warehouses" item={item} summary={item.address} fields={warehouseFields(item)} done={reloadWarehouses} />}</List><Pager resource={warehouses} />
+    </Panel>
+    <Panel title="Pickup points">
+      <Action title="Add pickup point" path="/admin/pickup-points" fields={pickupFields(activeWarehouses)} payload={pickupPayload} done={points.reload} />
+      <List resource={points}>{point => <EditRecord title="Save pickup point" path="/admin/pickup-points" item={point} summary={`${label(point.accessibility?.status)} · ${point.pincodes.join(', ')}`} fields={pickupFields(activeWarehouses, point)} payload={pickupPayload} done={points.reload}>
+        <PickupAccessibility id={recordId(point)} status={point.accessibility?.status} done={points.reload} />
+      </EditRecord>}</List><Pager resource={points} />
+    </Panel>
+    <Panel title="Staff accounts">
+      <Action title="Add staff account" path="/admin/staff" fields={staffFields(activeWarehouses)} payload={staffPayload} done={staff.reload} />
+      <List resource={staff}>{item => {
+        const ownAccount = recordId(item) === session.user.id
+        return <EditRecord title="Save staff account" path="/admin/staff" item={item} summary={`${label(item.role)} · ${item.phone}`} fields={staffFields(activeWarehouses, item, ownAccount)} payload={staffPayload}
+          done={staff.reload} allowVisibility={!ownAccount} />
+      }}</List><Pager resource={staff} />
+    </Panel>
+  </div>
+}
+
+function Stock({ admin }) {
+  const warehouseList = useResource(admin ? '/admin/warehouses?limit=100' : null)
+  const products = useResource(admin ? '/admin/products?limit=100' : null)
+  const stock = useList('/inventory')
+  const reason = field('reason', 'Reason')
+  return <div className="ops-grid">
+    <Panel title="Inventory">
+      <List resource={stock}>{item => <details><summary>{item.productName || item.productId} · {item.available} available</summary>
+        <p>{item.unavailable} unavailable{item.warehouseName ? ` · ${item.warehouseName}` : ''}</p>
+        <Action title="Adjust stock" path={`/inventory/${recordId(item)}`} method="PATCH" fields={[
+          number('availableDelta', 'Available change', { defaultValue: 0 }), number('unavailableDelta', 'Unavailable change', { defaultValue: 0 }), reason
+        ]} payload={data => ({ ...data, availableDelta: Number(data.availableDelta), unavailableDelta: Number(data.unavailableDelta) })} done={stock.reload} />
+      </details>}</List><Pager resource={stock} />
+    </Panel>
+    {admin && <Panel title="Stock a product">
+      <Action title="Add stock record" path="/inventory" fields={[
+        select('warehouseId', 'Warehouse', options((warehouseList.data?.items ?? []).filter(item => item.active))),
+        select('productId', 'Product', options(products.data?.items ?? [])), number('available', 'Available units', { min: 0 }), reason
+      ]} payload={data => ({ ...data, available: Number(data.available) })} done={stock.reload} />
+    </Panel>}
+  </div>
+}
+
+function Batches({ admin }) {
+  const batches = useList('/batches')
+  const [query, setQuery] = useSearchParams()
+  const batchId = query.get('batch')
+  const selected = /^[a-f0-9]{24}$/i.test(batchId ?? '') ? batchId : null
+  return <div className="ops-grid"><Panel title="Batch queue">
+    <List resource={batches}>{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong><small>{label(batch.status)} · {dateTime(batch.createdAt)}</small></div>
+      <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ batch: recordId(batch) })}>View batch</button></>}</List>
+    <Pager resource={batches} />
+  </Panel>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} />}</div>
+}
+
+function BatchDetail({ id, admin, reloadList }) {
+  const [page, setPage] = useState(1)
+  const path = `/batches/${id}`
+  const detail = useResource(`${path}?page=${page}`)
+  const reload = () => { detail.reload(); reloadList() }
+  const batch = detail.data?.batch
+  const orders = { ...detail, data: detail.data?.orders, page, setPage }
+  const picking = detail.data?.picking
+  return <Panel title={`Batch ${id.slice(-8)}`}>
+    {detail.loading && <p role="status">Loading batch…</p>}
+    {detail.error && <p role="alert">{detail.error}</p>}
+    {batch && <>
+      <p className="status-pill">{label(batch.status)}</p>
+      {batch.isHeld && <p className="notice">On hold · {label(batch.heldReason) || 'Awaiting another trip'}</p>}
+      {admin && batch.status === 'OPEN' && <Action title="Lock batch early" path={path + '/trigger'} fields={[field('reason', 'Reason for locking')]} confirm="Lock this batch to new orders?" done={reload} />}
+      {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={reload} />}
+      {batch.status === 'PREPARING' && <Action title="Mark ready for trip" path={path + '/prepare'} payload={() => ({ status: 'READY_FOR_TRIP' })} done={reload} />}
+      {picking && <div className="notice" role="status">{picking.packed} of {picking.total} product lines packed · {picking.total - picking.packed} remaining</div>}
+      <h3>Orders</h3>
+      <List resource={orders}>{order => <PickingOrder order={order} path={path} preparing={batch.status === 'PREPARING'} reload={reload} />}</List><Pager resource={orders} />
+    </>}
+  </Panel>
+}
+
+function PickingOrder({ order, path, preparing, reload }) {
+  const orderId = recordId(order)
+  const canPack = preparing && order.paymentStatus === 'PAID' && order.fulfilmentStatus === 'PREPARING'
+  const lines = order.items.filter(item => item.quantity > (item.unavailableQuantity ?? 0))
+  return <details><summary>Order {orderId.slice(-8)} · {label(order.fulfilmentStatus)}{canPack && ` · ${lines.filter(item => item.packed).length}/${lines.length} packed`}</summary>
+    {order.items.map(item => {
+      const unavailable = item.unavailableQuantity ?? 0
+      const remaining = item.quantity - unavailable
+      return <div className="ops-order-item" key={item.productId}>
+        <p><strong>{item.name} × {remaining}</strong>{unavailable > 0 && ` · ${unavailable} unavailable`}</p>
+        {canPack && remaining > 0 && <>
+          <p className="muted">{item.packed ? 'Packed' : 'To pack'}</p>
+          <Action title={item.packed ? 'Undo packed' : 'Mark packed'} method="PATCH" path={path + '/picking'}
+            payload={() => ({ orderId, productId: item.productId, packed: !item.packed })} done={reload} />
+          <Action title="Record unavailable quantity" path={path + '/unavailable'} fields={[
+            number('unavailableQuantity', 'Total unavailable', { min: unavailable + 1, max: item.quantity })
+          ]} payload={data => ({ unavailableQuantity: Number(data.unavailableQuantity), orderId, productId: item.productId })} done={reload} />
+        </>}
+      </div>
+    })}
+    {order.returnStockPending && <Action title="Confirm stock returned" path={`/orders/${orderId}/receive-return`} done={reload} />}
+  </details>
+}
+
+function Trips({ admin }) {
+  const trips = useList('/trips')
+  const [query, setQuery] = useSearchParams()
+  const tripId = query.get('trip')
+  const selected = /^[a-f0-9]{24}$/i.test(tripId ?? '') ? tripId : null
+  const selectTrip = id => setQuery({ trip: id })
+  return <>
+    {admin && <TripPlanner onPlan={trip => { selectTrip(recordId(trip)); trips.reload() }} />}
+    <div className="ops-grid">
+      <Panel title={admin ? 'Trip queue' : 'Assigned trips'}>
+        <List resource={trips}>{trip => <><div><strong>Trip {recordId(trip).slice(-8)}</strong><small>{label(trip.status)}{trip.stops[0]?.plannedAt && ` · ${dateTime(trip.stops[0].plannedAt)}`}</small></div>
+          <button className="button button-outline" aria-pressed={selected === recordId(trip)} onClick={() => selectTrip(recordId(trip))}>View trip</button></>}</List>
+        <Pager resource={trips} />
+      </Panel>
+      {selected && <TripDetail key={selected} id={selected} admin={admin} reloadList={trips.reload} />}
+    </div>
+  </>
+}
+
+function TripPlanner({ onPlan }) {
+  const warehouses = useResource('/admin/warehouses?limit=100')
+  const staff = useResource('/admin/staff?limit=100')
+  const points = useResource('/admin/pickup-points?limit=100')
+  const [warehouse, setWarehouse] = useState('')
+  const matching = resource => (resource.data?.items ?? []).filter(item => item.active && item.warehouseId === warehouse)
+  const exclusions = count => count ? ` ${count} ${count === 1 ? 'batch needs' : 'batches need'} accessibility review.` : ''
+  return <Panel title="Plan a trip">
+    {[warehouses, staff, points].map((resource, index) => resource.error && <p key={index} role="alert">{resource.error}</p>)}
+    <Action title="Plan trip" path="/trips/plan" keepValues fields={[
+      select('warehouseId', 'Warehouse', options((warehouses.data?.items ?? []).filter(item => item.active)), { value: warehouse, onChange: event => setWarehouse(event.target.value) }),
+      select('driverId', 'Driver', options(matching(staff).filter(item => item.role === 'DELIVERY'))),
+      select('anchorPickupPointId', 'Anchor pickup point', options(matching(points))),
+      field('plannedAt', 'Planned time', { type: 'datetime-local' })
+    ]} payload={data => ({ ...data, plannedAt: new Date(data.plannedAt).toISOString() })} done={result => {
+      if (!result.trip) return 'No batches were available to plan.' + exclusions(result.excluded.length)
+      onPlan(result.trip)
+      return 'Trip planned.' + exclusions(result.excluded.length)
+    }} />
+  </Panel>
+}
+
+function TripDetail({ id, admin, reloadList }) {
+  const path = `/trips/${id}`
+  const detail = useResource(path)
+  const trip = detail.data
+  const live = ['DISPATCHED', 'IN_PROGRESS'].includes(trip?.status)
+  const hasActiveStop = trip?.stops.some(stop => ['ARRIVED', 'WAITING'].includes(stop.status))
+  const refreshTrip = detail.reload
+  const reload = () => { detail.reload(); reloadList() }
+  useEffect(() => {
+    if (!hasActiveStop) return
+    const timer = setInterval(refreshTrip, 30_000)
+    return () => clearInterval(timer)
+  }, [hasActiveStop, refreshTrip])
+  return <Panel title={`Trip ${id.slice(-8)}`}>
+    {detail.loading && <p role="status">Loading trip…</p>}
+    {detail.error && <p role="alert">{detail.error}</p>}
+    {trip && <>
+      <p className="status-pill">{trip.settledAt ? 'Settled' : label(trip.status)}</p>
+      {trip.stops[0]?.plannedAt && <p className="muted">First stop at {dateTime(trip.stops[0].plannedAt)}</p>}
+      {admin && trip.status === 'PLANNING' && <Action title="Confirm trip" path={path + '/confirm'} done={reload} />}
+      {admin && trip.status === 'CONFIRMED' && <Action title="Dispatch trip" path={path + '/dispatch'} confirm="Dispatch this trip and make pickup codes available to customers?" done={reload} />}
+      <h3>Pickup stops</h3>
+      {trip.stops.length === 0 && <p className="muted">No pickup stops remaining.</p>}
+      {trip.stops.map(stop => <Stop key={recordId(stop)} stop={stop} path={`${path}/stops/${recordId(stop)}`} driver={!admin} live={live} serverNow={trip.serverNow} done={reload} />)}
+      <Expenses path={path} trip={trip} admin={admin} reload={reload} />
+    </>}
+  </Panel>
+}
+
+function usePickupSeconds(deadline, serverNow) {
+  const [seconds, setSeconds] = useState(null)
+  useEffect(() => {
+    if (!deadline || !serverNow) { setSeconds(null); return }
+    const expiresAfter = Date.parse(deadline) - Date.parse(serverNow)
+    const sampledAt = performance.now()
+    const tick = () => setSeconds(Math.max(0, Math.ceil((expiresAfter - (performance.now() - sampledAt)) / 1000)))
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [deadline, serverNow])
+  return seconds
+}
+
+function Stop({ stop, path, driver, live, serverNow, done }) {
+  const [open, setOpen] = useState(false)
+  const status = stop.status
+  const atPickup = live && ['ARRIVED', 'WAITING'].includes(status)
+  const seconds = usePickupSeconds(open && atPickup ? stop.pickupDeadline : null, serverNow)
+  const countdown = seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  return <details className="ops-stop" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{stop.name} · {label(status)}</summary>
+    <p className="muted">{dateTime(stop.plannedAt)}</p>
+    {atPickup && countdown && <p className="notice pickup-countdown" role="timer" aria-label="Pickup window">{seconds > 0 ? `Pickup time remaining · ${countdown}` : 'Pickup window ended'}</p>}
+    {driver && live && status === 'PLANNED' && <Action title="Mark arrived" path={path} method="PATCH" payload={() => ({ status: 'ARRIVED' })} done={done} />}
+    {driver && live && status === 'ARRIVED' && <Action title="Start waiting" path={path} method="PATCH" payload={() => ({ status: 'WAITING' })} done={done} />}
+    {driver && live && ['ARRIVED', 'WAITING'].includes(status) && <Action title="Complete stop" path={path} method="PATCH" payload={() => ({ status: 'COMPLETED' })} confirm="Complete this pickup stop?" done={done} />}
+    {driver && live && ['PLANNED', 'ARRIVED', 'WAITING'].includes(status) && <Action title="Report inaccessible" path={path + '/report-inaccessible'} confirm="Report this stop as inaccessible? Its remaining orders will be returned." done={done} />}
+    {open && <StopOrders path={path} status={status} canVerify={driver && atPickup && seconds > 0} />}
+  </details>
+}
+
+function StopOrders({ path, status, canVerify }) {
+  const [page, setPage] = useState(1)
+  const resource = useResource(`${path}/orders?page=${page}`)
+  const orders = { ...resource, page, setPage }
+  React.useEffect(() => { resource.reload() }, [status, resource.reload])
+  return <><List resource={orders} empty="No orders at this stop.">{order => <div>
+    <strong>Order {recordId(order).slice(-8)} · {label(order.fulfilmentStatus)}</strong>
+    <p>{order.items.map(item => `${item.name} × ${item.quantity}`).join(', ')}</p>
+    {canVerify && order.fulfilmentStatus === 'AT_PICKUP_POINT' && <Action title="Verify pickup" path={path + '/verify-pickup'} fields={[
+      field('code', 'Pickup code', { pattern: '[0-9]{6}', maxLength: 6, inputMode: 'numeric', autoComplete: 'off' })
+    ]} payload={data => ({ ...data, orderId: recordId(order) })} done={resource.reload} />}
+  </div>}</List><Pager resource={orders} /></>
+}
+
+function Expenses({ path, trip, admin, reload }) {
+  const expenses = useList(path + '/expenses')
+  const [submissionKey, setSubmissionKey] = useState(() => crypto.randomUUID())
+  const canSettle = admin && trip.status === 'COMPLETED' && trip.dispatchedAt && !trip.settledAt
+  return <section className="ops-expenses">
+    <h3>Trip expenses</h3>
+    {!admin && trip.dispatchedAt && !trip.settledAt && <Action key={submissionKey} title="Upload receipt" path={path + '/expenses'} fields={[
+      field('description', 'Expense description'), number('amount', 'Amount in ₹', { min: '.01', step: '.01' }),
+      field('receipt', 'Receipt (JPG or PNG, up to 3 MB)', { type: 'file', accept: 'image/jpeg,image/png' })
+    ]} payload={(_, data) => {
+      if (data.get('receipt').size > 3 * 1024 * 1024) throw new Error('Choose a receipt no larger than 3 MB.')
+      data.set('amountPaise', String(paise(data.get('amount'))))
+      data.delete('amount')
+      data.set('submissionKey', submissionKey)
+      return data
+    }} done={() => { setSubmissionKey(crypto.randomUUID()); expenses.reload() }} />}
+    <List resource={expenses}>{expense => {
+      const endpoint = `${path}/expenses/${recordId(expense)}`
+      return <div><strong>{expense.description} · {money(expense.amountPaise)}</strong><small>{label(expense.status)}</small>
+        <Receipt path={endpoint + '/receipt'} />
+        {admin && expense.status === 'PENDING' && !trip.settledAt && <div className="ops-inline-actions">
+          <Action title="Approve" path={endpoint + '/approve'} payload={() => ({ status: 'APPROVED' })} done={expenses.reload} />
+          <Action title="Reject" path={endpoint + '/approve'} payload={() => ({ status: 'REJECTED' })} confirm="Reject this expense?" done={expenses.reload} />
+        </div>}
+      </div>
+    }}</List><Pager resource={expenses} />
+    {canSettle && <Action title="Settle trip" path={path + '/settle'} confirm="Settle this trip?" done={reload} />}
+  </section>
+}
+
+function Receipt({ path }) {
+  const { api } = useSession()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [url, setUrl] = useState('')
+  return <div>
+    <button type="button" className="text-button" disabled={busy} onClick={async () => {
+      setBusy(true); setError(''); setUrl('')
+      try { setUrl((await api(path)).url) }
+      catch (failure) { setError(failure.message) }
+      finally { setBusy(false) }
+    }}>{busy ? 'Loading receipt…' : 'Get receipt link'}</button>
+    {url && <p><a href={url} target="_blank" rel="noreferrer">Open receipt</a></p>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
+function Disputes() {
+  const cases = useList('/admin/disputes')
+  const [selected, setSelected] = useState(null)
+  return <div className="ops-grid">
+    <Panel title="Delivery fee disputes">
+      <List resource={cases} empty="No disputes yet.">{item => <>
+        <div><strong>Case {recordId(item).slice(-8)}</strong><small>{label(item.status)} · {dateTime(item.createdAt)}</small></div>
+        <button className="button button-outline" aria-pressed={selected === recordId(item)} onClick={() => setSelected(recordId(item))}>View case</button>
+      </>}</List>
+      <Pager resource={cases} />
+    </Panel>
+    {selected && <DisputeDetail key={selected} id={selected} reloadList={cases.reload} />}
+  </div>
+}
+
+function DisputeDetail({ id, reloadList }) {
+  const path = `/admin/disputes/${id}`
+  const detail = useResource(path)
+  const reload = () => { detail.reload(); reloadList() }
+  const dispute = detail.data?.dispute
+  const settlement = dispute?.settlementId
+  return <Panel title={`Case ${id.slice(-8)}`}>
+    {detail.loading && <p role="status">Loading case…</p>}
+    {detail.error && <p role="alert">{detail.error}</p>}
+    {dispute && <>
+      <p className="status-pill">{label(dispute.status)}</p>
+      <h3>Customer message</h3>
+      <p className="case-text">{dispute.message}</p>
+      <h3>Delivery fee breakdown</h3>
+      <dl className="case-fees">
+        <div><dt>Delivery fee paid</dt><dd>{money(settlement.paidFeePaise)}</dd></div>
+        <div><dt>Customer share</dt><dd>{money(settlement.chargedSharePaise)}</dd></div>
+        <div><dt>Wallet credit</dt><dd>{money(settlement.walletCreditPaise)}</dd></div>
+      </dl>
+      <h3>Trip receipts</h3>
+      {detail.data.receipts.length ? <ul className="item-list ops-list">
+        {detail.data.receipts.map(expense => <li key={recordId(expense)}><div>
+          <strong>{expense.description} · {money(expense.amountPaise)}</strong><small>{label(expense.status)}</small>
+          <Receipt path={`/trips/${settlement.tripId}/expenses/${recordId(expense)}/receipt`} />
+        </div></li>)}
+      </ul> : <p className="muted">No receipts for this trip.</p>}
+      {dispute.resolution && <><h3>Admin response</h3><p className="case-text">{dispute.resolution}</p></>}
+      {dispute.status === 'OPEN' && <Action title="Start review" path={path} method="PATCH" payload={() => ({ status: 'IN_REVIEW' })} done={reload} />}
+      {['OPEN', 'IN_REVIEW'].includes(dispute.status) && <Action title="Close case" path={path} method="PATCH" fields={[
+        select('status', 'Outcome', choices(['RESOLVED', 'REJECTED'])),
+        { ...field('resolution', 'Response to customer', { rows: 3, maxLength: 1000 }), multiline: true }
+      ]} confirm="Close this case and share your response with the customer?" done={reload} />}
+    </>}
+  </Panel>
+}
+
+const exceptionKinds = [
+  ['held', 'Held batches'], ['pickup', 'Pickup points to verify'], ['returns', 'Pending returns']
+]
+
+function Exceptions() {
+  const [kind, setKind] = useState('held')
+  return <Panel title="Exceptions">
+    <div className="filter-buttons" role="group" aria-label="Exception types">
+      {exceptionKinds.map(([value, title]) => <button key={value} type="button" className="button button-outline"
+        aria-pressed={kind === value} onClick={() => setKind(value)}>{title}</button>)}
+    </div>
+    <ExceptionList key={kind} kind={kind} />
+  </Panel>
+}
+
+function ExceptionList({ kind }) {
+  const queue = useList(`/admin/exceptions?kind=${kind}`)
+  const { data, page, setPage } = queue
+  useEffect(() => {
+    if (data && (page - 1) * data.limit >= data.total && page > 1) setPage(Math.max(1, Math.ceil(data.total / data.limit)))
+  }, [data, page, setPage])
+
+  return <>
+    {queue.error && <button className="button button-outline" onClick={queue.reload}>Try again</button>}
+    <List resource={queue} empty={{ held: 'No held batches.', pickup: 'All active pickup points have a current accessibility check.', returns: 'No stock returns pending.' }[kind]}>{item => {
+      const id = recordId(item)
+      if (kind === 'held') return <>
+        <div><strong>{item.pickupName ?? 'Pickup point'} · Batch {id.slice(-8)}</strong>
+          <small>{item.warehouseName}</small>
+          <span>{label(item.heldReason) || 'Awaiting a trip'} · {item.orderCount} {item.orderCount === 1 ? 'order' : 'orders'} · {item.heldAttempts} {item.heldAttempts === 1 ? 'attempt' : 'attempts'}</span>
+          {item.heldSince && <small>Held since {dateTime(item.heldSince)}</small>}
+        </div>
+        <div className="ops-inline-actions">
+          <Link className="button button-outline" to={`/operations/batches?batch=${id}`}>Review batch</Link>
+          <Link className="button button-outline" to="/operations/trips">Trip planner</Link>
+        </div>
+      </>
+      if (kind === 'pickup') return <details className="ops-edit">
+        <summary>{item.name} · {item.status === 'STALE' ? 'Verification expired' : label(item.status)}</summary>
+        <p>{item.address}</p>
+        {item.checkedAt && <p className="muted">Last checked {dateTime(item.checkedAt)}</p>}
+        <PickupAccessibility id={id} status={item.status === 'STALE' ? '' : item.status} done={queue.reload} />
+      </details>
+      return <>
+        <div><strong>Order {id.slice(-8)} · {label(item.status)}</strong>
+          <small>{[item.warehouseName, item.pickupName].filter(Boolean).join(' · ')}</small>
+          {item.batchId && <Link to={`/operations/batches?batch=${item.batchId}`}>Review batch</Link>}
+        </div>
+        <Action title="Confirm stock returned" path={`/orders/${id}/receive-return`}
+          confirm="Confirm the remaining items are back at the warehouse?" confirmLabel="Confirm return" done={queue.reload} />
+      </>
+    }}</List>
+    <Pager resource={queue} />
+  </>
+}
+
+function AuditLog() {
+  const [filters, setFilters] = useState('')
+  const events = useList('/admin/audit-logs?limit=20' + (filters ? '&' + filters : ''))
+  return <Panel title="Audit log">
+    <form className="stack ops-audit-filters" onSubmit={event => {
+      event.preventDefault()
+      const input = new FormData(event.currentTarget)
+      const action = input.get('action').trim().toUpperCase().replace(/ +/g, '_')
+      const targetId = input.get('targetId').trim()
+      events.setPage(1)
+      setFilters(new URLSearchParams({ ...(action && { action }), ...(targetId && { targetId }) }).toString())
+    }} onReset={() => { events.setPage(1); setFilters('') }}>
+      <div className="ops-fields">
+        <label>Action starts with<input name="action" pattern="[A-Za-z0-9_ ]{0,80}" maxLength={80} placeholder="e.g. Trip" /></label>
+        <label>Target ID<input name="targetId" pattern="[a-fA-F0-9]{24}" maxLength={24} /></label>
+      </div>
+      <div className="ops-inline-actions">
+        <button className="button button-dark">Apply filters</button>
+        <button type="reset" className="button button-outline">Clear filters</button>
+      </div>
+    </form>
+    {events.error && <button className="button button-outline" onClick={events.reload}>Try again</button>}
+    <List resource={events} empty="No audit entries match these filters.">{entry => <div>
+      <strong>{label(entry.action)}</strong>
+      <small>{dateTime(entry.createdAt)} · {entry.actorName || 'Unnamed account'}{entry.actorRole && ` · ${label(entry.actorRole)}`}</small>
+      <details className="audit-entry">
+        <summary>Record details</summary>
+        <dl className="case-fees">
+          <div><dt>Actor ID</dt><dd>{entry.actorId}</dd></div>
+          <div><dt>Target ID</dt><dd>{entry.targetId}</dd></div>
+          {entry.reason && <div><dt>Reason</dt><dd className="case-text">{entry.reason}</dd></div>}
+        </dl>
+      </details>
+    </div>}</List>
+    <Pager resource={events} />
+  </Panel>
+}
+
+const deliveryFields = [
+  ['radiusKm', 'Trip search radius (km)', { min: 0, max: 100, step: 'any' }],
+  ['maxOrders', 'Maximum orders per trip', { min: 1, max: 500 }],
+  ['maxStops', 'Maximum stops per trip', { min: 1, max: 20 }],
+  ['accessibilityMinutes', 'Accessibility confirmation valid for (minutes)', { min: 1, max: 720 }],
+  ['pickupMinutes', 'Customer pickup window (minutes)', { min: 1, max: 60 }],
+  ['holdHours', 'Maximum hold time (hours)', { min: 1, max: 720 }],
+  ['holdAttempts', 'Maximum hold attempts', { min: 1, max: 10 }]
+]
+
+function DeliverySettings() {
+  const settings = useResource('/admin/settings')
+  return <div className="ops-settings">
+    <Panel title="Delivery settings">
+      {settings.loading && <p role="status">Loading settings…</p>}
+      {settings.error && <div role="alert"><p>{settings.error}</p><button type="button" className="button button-outline" onClick={settings.reload}>Try again</button></div>}
+      {settings.data && <>
+        <p className="muted">Set the rules for planning trips, confirming pickup access, and holding orders.</p>
+        <Action title="Save delivery settings" path="/admin/settings" method="PATCH" fields={deliveryFields.map(([name, title, props]) =>
+          number(name, title, { ...props, defaultValue: settings.data[name] }))}
+          payload={input => Object.fromEntries(Object.entries(input).map(([key, value]) => [key, Number(value)]))}
+          done={settings.reload} keepValues changedOnly />
+      </>}
+    </Panel>
+  </div>
+}
+
+export function Operations() {
+  const { session } = useSession()
+  const { section } = useParams()
+  const location = useLocation()
+  if (session === undefined) return <p className="page inner-page" role="status">Loading your account…</p>
+  if (!session) return <Navigate to="/sign-in" state={{ from: location.pathname + location.search }} replace />
+  const role = session.user.role
+  const menu = sections[role]
+  if (!menu) return <Navigate to="/shop" replace />
+  if (!menu.some(([key]) => section === key)) return <Navigate to={`/operations/${menu[0][0]}`} replace />
+  const admin = role === 'ADMIN'
+  return <div className="page inner-page operations">
+    <div className="page-heading"><div><h1>Operations</h1><p className="muted">{session.user.name} · {label(role)}</p></div></div>
+    <nav className="ops-nav" aria-label="Operations">{menu.map(([key, title]) => <NavLink key={key} to={`/operations/${key}`}>{title}</NavLink>)}</nav>
+    {section === 'overview' && <Overview />}
+    {section === 'catalogue' && <Catalogue />}
+    {section === 'network' && <Network />}
+    {section === 'stock' && <Stock admin={admin} />}
+    {section === 'batches' && <Batches admin={admin} />}
+    {section === 'trips' && <Trips admin={admin} />}
+    {section === 'exceptions' && <Exceptions />}
+    {section === 'disputes' && <Disputes />}
+    {section === 'settings' && <DeliverySettings />}
+    {section === 'audit' && <AuditLog />}
+  </div>
+}
