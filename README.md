@@ -9,9 +9,9 @@ The React app lives in `client` and the Express API in `server`. Use the [demo s
 | Item | Details |
 | --- | --- |
 | Course | CS1237 Full Stack Application Development |
-| Repository | Add the team’s GitHub repository URL before submission |
-| Live frontend | Add the verified storefront URL |
-| Live backend | Add the verified Express URL |
+| Repository | [Common Basket on GitHub](https://github.com/madhavgargagra/common-basket) |
+| Live frontend | [Common Basket storefront](https://common-basket-swart.vercel.app) |
+| Live backend | [Common Basket API health](https://common-basket-api.onrender.com/api/health) |
 
 | Team member | Contributions |
 | --- | --- |

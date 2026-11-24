@@ -1,5 +1,15 @@
 # Common Basket demo script
 
+## Deployed checks
+
+| Check | Result |
+| --- | --- |
+| Admin sign-in | The Operations page stayed signed in after a browser refresh. |
+| Razorpay Test Mode | A ₹10 test order reached **Paid** after checkout. |
+| Redis and BullMQ | The scheduled jobs ran on Render and an unpaid test order reached **Expired**. |
+| Cloudinary | A driver uploaded a receipt, the admin opened and approved it, and the driver's dashboard showed **Approved**. |
+| Pickup and settlement | The deployed demo trip is dispatched. Finish pickup and settle the trip to complete this check. |
+
 ## Before presenting
 
 - Open the deployed storefront and check the backend at `/api/health`. Sign in, refresh the browser, and confirm the session stays active. Open `/operations/trips` directly while signed in as admin to check that deep links work.
@@ -37,4 +47,4 @@ Use an isolated demo database so earlier orders don’t enter the route or chang
 1. Use the deployed frontend and backend from the README. Check that the storefront’s build points to the correct backend origin.
 2. The Razorpay account owner sets the Test Mode webhook to `https://<backend-host>/api/payments/webhook`, selects `payment.captured`, and confirms the signing secret matches the backend environment. [Razorpay webhook setup](https://razorpay.com/docs/webhooks/setup-edit-payments/)
 3. Use a test customer with an amount due after wallet credit. Complete a small **Test Mode** payment. Check the webhook delivery result in Razorpay and confirm that the same order moves from **Pending** to **Paid** in Common Basket. [Razorpay webhook testing](https://razorpay.com/docs/webhooks/validate-test/)
-4. Record the verified storefront and API URLs in the README. Confirm the team’s contributions and add the presentation PDF to `docs` before submission.
+4. Use the recorded storefront and API URLs in the README. Confirm the team’s contributions and add the presentation PDF to `docs` before submission.
