@@ -139,6 +139,14 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const customer = customerSession.data.accessToken
   await call('/products', 422, { token: customer })
   await call('/admin/staff', 403, { token: customer })
+  const legacyStaff = await User.collection.insertMany([
+    { name: 'Legacy warehouse manager', role: 'WAREHOUSE_MANAGER', active: true },
+    { name: 'Legacy driver role', role: 'DELIVERY_PERSONNEL', active: true }
+  ])
+  const staffList = (await call('/admin/staff?limit=100', 200, { token: admin })).data.items
+  assert.equal(staffList.find(item => item.id === String(legacyStaff.insertedIds[0])).phone, null)
+  assert(!staffList.some(item => item.id === String(legacyStaff.insertedIds[1])))
+  assert.equal(staffList.find(item => item.id === driver.id).phone, '****0104')
   const address = { line: 'Room 13', area: 'Campus', city: 'Jaipur', pincode: '302026' }
   await patch('/users/me/address', 422, { name: 'Customer', address: { ...address, pincode: '000000' } }, customer)
   const onboarding = await patch('/users/me/address', 200, { name: 'Customer', address }, customer)

@@ -244,7 +244,7 @@ function Network() {
       <Action title="Add staff account" path="/admin/staff" fields={staffFields(activeWarehouses)} payload={staffPayload} done={staff.reload} />
       <List resource={staff}>{item => {
         const ownAccount = recordId(item) === session.user.id
-        return <EditRecord title="Save staff account" path="/admin/staff" item={item} summary={`${label(item.role)} · ${item.phone}`} fields={staffFields(activeWarehouses, item, ownAccount)} payload={staffPayload}
+        return <EditRecord title="Save staff account" path="/admin/staff" item={item} summary={`${label(item.role)} · ${item.phone ?? 'Phone not set'}`} fields={staffFields(activeWarehouses, item, ownAccount)} payload={staffPayload}
           done={staff.reload} allowVisibility={!ownAccount} />
       }}</List><Pager resource={staff} />
     </Panel>
@@ -364,7 +364,7 @@ function TripPlanner({ onPlan }) {
     {[warehouses, staff, points].map((resource, index) => resource.error && <p key={index} role="alert">{resource.error}</p>)}
     <Action title="Plan trip" path="/trips/plan" keepValues fields={[
       select('warehouseId', 'Warehouse', options((warehouses.data?.items ?? []).filter(item => item.active)), { value: warehouse, onChange: event => setWarehouse(event.target.value) }),
-      select('driverId', 'Driver', options(matching(staff).filter(item => item.role === 'DELIVERY'))),
+      select('driverId', 'Driver', options(matching(staff).filter(item => item.role === 'DELIVERY' && item.phone))),
       select('anchorPickupPointId', 'Anchor pickup point', options(matching(points))),
       field('plannedAt', 'Planned time', { type: 'datetime-local' })
     ]} payload={data => ({ ...data, plannedAt: new Date(data.plannedAt).toISOString() })} done={result => {

@@ -155,9 +155,9 @@ export function networkRoutes(config) {
     res.json(record)
   })
   router.get('/admin/staff', async (req, res) => {
-    const filter = { role: { $ne: 'CUSTOMER' } }
+    const filter = { role: { $in: ['ADMIN', 'WAREHOUSE_MANAGER', 'DELIVERY'] } }
     res.json(await list(User, req.query, filter, user => ({
-      ...publicUser(user), phone: '****' + user.phone.slice(-4)
+      ...publicUser(user), phone: typeof user.phone === 'string' ? '****' + user.phone.slice(-4) : null
     })))
   })
   router.post('/admin/staff', async (req, res) => {
