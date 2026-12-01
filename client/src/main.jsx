@@ -88,7 +88,7 @@ function Home() {
         <span className="hero-kicker"><span aria-hidden="true" /> NEIGHBORHOOD PICKUP</span>
         <h1 id="hero-title">Everyday essentials.<br /><em>Shared pickup.</em></h1>
         <p>Shop for snacks, personal care, household supplies, and groceries. We group nearby orders for pickup close to home.</p>
-        <Link className="button button-lime" to={session?.user.pickupPointId ? '/shop' : '/#pickup'}>{session?.user.pickupPointId ? 'Shop essentials' : 'Find my pickup point'}</Link>
+        <Link className="button button-warm" to={session?.user.pickupPointId ? '/shop' : '/#pickup'}>{session?.user.pickupPointId ? 'Shop essentials' : 'Find my pickup point'}</Link>
       </div>
     </section>
     <section className="pickup-strip" id="pickup" aria-labelledby="pickup-heading">

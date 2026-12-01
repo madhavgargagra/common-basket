@@ -41,14 +41,17 @@ function Feedback({ resource, loading = 'Loading…' }) {
   return <div className="feedback" role="alert"><p>{resource.error}</p><button className="button button-outline" onClick={resource.reload}>Try again</button></div>
 }
 
-function Quantity({ product, quantity, change }) {
+function Quantity({ product, quantity, change, compact = false }) {
   return quantity ? <div className="quantity" aria-label={`Quantity for ${product.name}`}>
     <button type="button" aria-label={`Remove one ${product.name}`} onClick={() => change(product, -1)}>−</button>
     <span aria-live="polite">{quantity}</span>
     <button type="button" disabled={quantity >= Math.min(100, product.available)}
       aria-label={`Add one ${product.name}`} onClick={() => change(product, 1)}>+</button>
-  </div> : <button className="button button-dark" disabled={!product.available}
-    aria-label={`Add ${product.name} to basket`} onClick={() => change(product, 1)}>{product.available ? 'Add to basket' : 'Out of stock'}</button>
+  </div> : <button type="button" className={compact ? 'card-add' : 'button button-dark'} disabled={!product.available}
+    aria-label={product.available ? `Add ${product.name} to basket` : `${product.name} is out of stock`}
+    onClick={() => change(product, 1)}>
+    {compact ? <span className="bag-icon" aria-hidden="true" /> : product.available ? 'Add to basket' : 'Out of stock'}
+  </button>
 }
 
 export function Address() {
@@ -95,6 +98,24 @@ export function Shop() {
   const pageValue = Number(filters.get('page'))
   const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
   const [searchInput, setSearchInput] = useState(search)
+  const favouritesKey = 'common-basket-favourites:' + session.user.id
+  const [favourites, setFavourites] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(favouritesKey) ?? '[]')
+      return Array.isArray(stored) ? new Set(stored) : new Set()
+    } catch { return new Set() }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(favouritesKey, JSON.stringify([...favourites])) } catch { /* Favourites stay available in this tab. */ }
+  }, [favourites, favouritesKey])
+  function toggleFavourite(id) {
+    setFavourites(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
   const shopPath = filters.size ? `/shop?${filters}` : '/shop'
   function updateFilters(search, category, page = 1) {
     setFilters({ ...(search && { search }), ...(category && { category }), ...(page > 1 && { page: String(page) }) })
@@ -137,13 +158,20 @@ export function Shop() {
         <p className="muted">{search || category ? 'Try a different search or category.' : 'This pickup point has no listed products yet.'}</p></div>}
       {Boolean(products.data?.items.length) && <div className="product-grid">
         {products.data.items.map(product => <article className="product-card" key={product.id}>
-          <ProductImage key={product.imageUrl} product={product} lazy />
+          <div className="product-card-media">
+            <ProductImage key={product.imageUrl} product={product} lazy />
+            <button className="card-favourite" type="button" aria-pressed={favourites.has(product.id)}
+              aria-label={`Favourite ${product.name}`} onClick={() => toggleFavourite(product.id)}>
+              <span aria-hidden="true">{favourites.has(product.id) ? '♥' : '♡'}</span>
+            </button>
+          </div>
           <div className="product-copy">
-            <span className="muted product-category">{product.categoryName}</span>
-            <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }}>{product.name}</Link></h2>
-            {product.description && <p className="muted">{product.description}</p>}
-            <div className="product-meta"><strong>{money(product.pricePaise)}</strong><span className="muted">{product.available ? `${product.available} available` : 'Out of stock'}</span></div>
-            <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} />
+            <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }} title={product.name}>{product.name}</Link></h2>
+            <span className="product-category">{product.categoryName}</span>
+            <div className="product-card-bottom">
+              <div><strong>{money(product.pricePaise)}</strong><small>{product.available ? `${product.available} available` : 'Out of stock'}</small></div>
+              <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} compact />
+            </div>
           </div>
         </article>)}
       </div>}
