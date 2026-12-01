@@ -162,10 +162,9 @@ select { appearance: none; padding-right: 1.8rem; background: var(--surface) lin
 .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 1rem; }
 .product-card { container-type: inline-size; min-width: 0; padding: .42rem; border-radius: 1.6rem; background: var(--green-dark); color: var(--cream); box-shadow: 0 9px 22px var(--shadow); display: flex; flex-direction: column; }
 .product-card-media { position: relative; }
-.product-image { display: grid; place-items: center; background: var(--cream); color: var(--green); }
-.product-image img { width: 100%; }
+.product-image { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: .4rem; background: var(--cream); color: var(--green); }
+.product-image img { width: 100%; height: 100%; object-fit: contain; }
 .product-card .product-image { aspect-ratio: 1.08; border-radius: 1.25rem; overflow: hidden; }
-.product-card .product-image img { height: 100%; object-fit: cover; }
 .product-image .bag-icon { transform: scale(2.2); }
 .card-favourite, .card-add { display: grid; place-items: center; border: 0; width: 44px; height: 44px; flex: none; }
 .card-favourite { position: absolute; inset: .45rem .45rem auto auto; border-radius: 50%; background: var(--green-dark); color: var(--cream); }
@@ -195,7 +194,6 @@ select { appearance: none; padding-right: 1.8rem; background: var(--surface) lin
 .product-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .45rem; margin: .5rem 0; }
 .product-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1rem, 3vw, 2.5rem); align-items: start; }
 .product-detail .product-image { height: auto; aspect-ratio: 4 / 3; border-radius: .6rem; overflow: hidden; }
-.product-detail .product-image img { height: 100%; object-fit: contain; }
 .product-detail-copy { justify-items: start; padding-block: .75rem; }
 .product-detail-copy h1 { margin: 0; }
 .product-detail-copy .product-meta { margin: 0; gap: .5rem 1rem; }
