@@ -1,0 +1,20 @@
+:root {
+  --green: #07543D;
+  --green-dark: #03452F;
+  --sage: #83B77A;
+  --cream: #FFF8EF;
+  --orange: #D77A39;
+  --yellow: #FEC468;
+
+  --paper: var(--cream);
+  --surface: color-mix(in srgb, var(--cream) 42%, white);
+  --ink: var(--green-dark);
+  --muted: color-mix(in srgb, var(--green-dark) 76%, var(--cream));
+  --line: color-mix(in srgb, var(--sage) 44%, var(--cream));
+  --input-line: color-mix(in srgb, var(--green) 42%, var(--sage));
+  --wash: color-mix(in srgb, var(--sage) 24%, var(--cream));
+  --warm-wash: color-mix(in srgb, var(--yellow) 38%, var(--cream));
+  --error-ink: color-mix(in srgb, var(--orange) 58%, var(--green-dark));
+  --shadow: color-mix(in srgb, var(--green-dark) 16%, transparent);
+  --shadow-strong: color-mix(in srgb, var(--green-dark) 28%, transparent);
+}
