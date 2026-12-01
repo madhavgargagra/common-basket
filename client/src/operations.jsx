@@ -491,7 +491,7 @@ function TripDetail({ id, admin, reloadList }) {
     {detail.error && <p role="alert">{detail.error}</p>}
     {trip && <>
       <div className="trip-meta"><span className={`status-pill ${live ? 'status-paid' : ''}`}>{trip.settledAt ? 'Settled' : label(trip.status)}</span>
-        {trip.stops[0]?.plannedAt && <span className="muted">First stop {dateTime(trip.stops[0].plannedAt)}</span>}</div>
+        {(admin || !live) && trip.stops[0]?.plannedAt && <span className="muted">First stop {dateTime(trip.stops[0].plannedAt)}</span>}</div>
       {admin && trip.status === 'PLANNING' && <Action title="Confirm trip" path={path + '/confirm'} done={reload} />}
       {admin && trip.status === 'CONFIRMED' && <Action title="Dispatch trip" path={path + '/dispatch'} confirm="Dispatch this trip and make pickup codes available to customers?" done={reload} />}
       <h3>Pickup stops</h3>
@@ -523,17 +523,19 @@ function usePickupSeconds(deadline, serverNow) {
 
 function Stop({ stop, path, driver, live, next, serverNow, done }) {
   const [expanded, setExpanded] = useState(null)
-  const open = expanded ?? next
   const status = stop.status
+  const open = expanded && expanded.status === status ? expanded.open : next
   const atPickup = live && activeStop(status)
   const seconds = usePickupSeconds(open && atPickup ? stop.pickupDeadline : null, serverNow)
   const countdown = seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   return <details className={`ops-stop ${next ? 'ops-stop-next' : ''}`} open={open} onToggle={event => {
-    if (event.currentTarget.open !== open) setExpanded(event.currentTarget.open)
+    if (event.currentTarget.open !== open) setExpanded({ status, open: event.currentTarget.open })
   }}>
     <summary><span>{stop.name}</span> <small>{next && status === 'PLANNED' ? 'Next stop' : label(status)}</small></summary>
-    <p className="muted">{dateTime(stop.plannedAt)}</p>
-    {atPickup && countdown && <p className="notice pickup-countdown" role="timer" aria-label="Pickup window">{seconds > 0 ? `Pickup time remaining · ${countdown}` : 'Pickup window ended'}</p>}
+    {(!driver || !atPickup) && <p className="muted">{dateTime(stop.plannedAt)}</p>}
+    {atPickup && countdown && <p className={`notice pickup-countdown ${seconds === 0 ? 'pickup-countdown-ended' : ''}`} role="timer" aria-label="Pickup window">
+      <span>{seconds > 0 ? 'Pickup time remaining' : 'Pickup window ended'}</span>{seconds > 0 && <strong>{countdown}</strong>}
+    </p>}
     {driver && live && status === 'PLANNED' && <Action title="Mark arrived" path={path} method="PATCH" payload={() => ({ status: 'ARRIVED' })} done={done} />}
     {open && <StopOrders path={path} status={status} driver={driver} canVerify={driver && atPickup && seconds > 0} />}
     {driver && live && <div className="stop-actions">
@@ -559,26 +561,30 @@ function StopOrders({ path, status, driver, canVerify }) {
       const items = pickup.orders ?? [pickup]
       const collected = pickupResult?.ids.has(recordId(pickup))
       const pickupStatus = collected && pickup.fulfilmentStatus === 'AT_PICKUP_POINT' ? 'COLLECTED' : pickup.fulfilmentStatus
-      return <div>
-        <strong>{items.length === 1 ? `Order ${recordId(items[0]).slice(-8)}` : `${items.length} orders · One pickup code`} · {label(pickupStatus)}</strong>
-        {driver && <div className="pickup-contact">
-          <strong>{pickup.customerName || 'Customer'}</strong>
+      const reference = items.length === 1 ? `Order ${recordId(items[0]).slice(-8)}` : `${items.length} orders · One pickup code`
+      return <div className={driver ? 'pickup-card' : undefined}>
+        {driver ? <>
+          <div className="pickup-card-heading">
+            <strong>{pickup.customerName || 'Customer'}</strong>
+            <span className={`status-pill ${pickupStatus === 'COLLECTED' ? 'status-paid' : ''}`}>{label(pickupStatus)}</span>
+          </div>
           <div className="muted pickup-customer-id">Customer ID <code>{pickup.customerId}</code></div>
-          {!collected && pickup.customerPhone &&
-            <a className="button button-outline" href={'tel:' + pickup.customerPhone}>Call {pickup.customerPhone}</a>}
-        </div>}
-        {items.map(order => <p key={recordId(order)}>
+          {!collected && pickupStatus !== 'COLLECTED' && pickup.customerPhone &&
+            <a className="button button-outline pickup-call" href={'tel:' + pickup.customerPhone}>Call {pickup.customerPhone}</a>}
+          <strong className="pickup-reference">{reference}</strong>
+        </> : <strong>{reference} · {label(pickupStatus)}</strong>}
+        <div className={driver ? 'pickup-items' : undefined}>{items.map(order => <p key={recordId(order)}>
           {items.length > 1 && <strong>Order {recordId(order).slice(-8)} · </strong>}
           {order.items.map(item => `${item.name} × ${item.quantity}`).join(', ')}
-        </p>)}
-        {canVerify && pickupStatus === 'AT_PICKUP_POINT' && <Action title={items.length === 1 ? 'Verify pickup' : `Verify all ${items.length} orders`}
+        </p>)}</div>
+        {canVerify && pickupStatus === 'AT_PICKUP_POINT' && <div className="pickup-verify"><Action title={items.length === 1 ? 'Verify pickup' : `Verify all ${items.length} orders`}
           path={path + '/verify-pickup'} fields={[
             field('code', 'Pickup code', { pattern: '[0-9]{6}', maxLength: 6, inputMode: 'numeric', autoComplete: 'off' })
           ]} payload={data => ({ ...data, orderId: recordId(pickup) })} done={result => {
             const ids = result.orderIds ?? [result.orderId]
             setPickupResult(previous => ({ count: ids.length, ids: new Set([...(previous?.ids ?? []), ...ids]) }))
             resource.reload()
-          }} />}
+          }} /></div>}
       </div>
     }}</List><Pager resource={orders} />
   </>

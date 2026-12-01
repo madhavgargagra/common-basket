@@ -105,6 +105,7 @@ export function Shop() {
   const search = filters.get('search') ?? ''
   const category = filters.get('category') ?? ''
   const [sort, sortTitle] = [...nameSortOptions, ...priceSortOptions].find(([value]) => value === filters.get('sort')) ?? nameSortOptions[0]
+  const hasFilters = Boolean(search || category || sort !== 'name-asc')
   const pageValue = Number(filters.get('page'))
   const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
   const [searchInput, setSearchInput] = useState(search)
@@ -149,11 +150,11 @@ export function Shop() {
 
   return <div className="page inner-page shop-page">
     <div className="page-heading"><div><h1>Shop essentials</h1>{!servable && <p className="muted">Find stock at your local pickup point.</p>}</div></div>
-    {servable && <div className="shop-pickup">
+    {servable && <Link className="shop-pickup" to="/address" aria-label={`Change pickup address. Current pickup point: ${pickup.data.pickupPoint.name}`}>
       <span className="icon-tile"><span className="pin" aria-hidden="true" /></span>
       <div><span className="muted">Pickup point</span><strong>{pickup.data.pickupPoint.name}</strong></div>
-      <Link to="/address" aria-label="Change pickup address">Change</Link>
-    </div>}
+      <span className="shop-pickup-change">Change</span>
+    </Link>}
     <Feedback resource={pickup} loading="Checking your pickup point…" />
     {pickup.error && <Link to="/address">Change pickup address</Link>}
     {!hasAddress || (pickup.data && !servable) ? <div className="panel empty">
@@ -166,9 +167,8 @@ export function Shop() {
       <div className="shop-tools">
         <form className="search" role="search" onSubmit={event => { event.preventDefault(); updateFilters({ search: searchInput.trim() }) }}>
           <label className="visually-hidden" htmlFor="product-search">Search products</label>
-          <input id="product-search" placeholder="Search products" maxLength={80} value={searchInput} onChange={event => setSearchInput(event.target.value)} />
+          <input id="product-search" type="search" enterKeyHint="search" placeholder="Search products" maxLength={80} value={searchInput} onChange={event => setSearchInput(event.target.value)} />
           <button className="button button-outline">Search</button>
-          {search && <button type="button" className="text-button" onClick={() => updateFilters({ search: '' })}>Clear</button>}
         </form>
         <Dropdown label="Sort by" display={category && categoryTitle ? sortTitle + ' · ' + categoryTitle : sortTitle} groups={[
           { title: 'By price', options: priceSortOptions, selected: sort, onSelect: selectSort },
@@ -178,6 +178,11 @@ export function Shop() {
       </div>
       {batch.data && <BatchProgress result={batch.data} />}
       <Feedback resource={products} loading="Loading local stock…" />
+      {(products.data || hasFilters) && <div className="catalogue-results">
+        {products.data && <p role="status">{products.data.total} {products.data.total === 1 ? 'product' : 'products'}{search && <> for “{search}”</>}</p>}
+        {hasFilters && <button type="button" className="text-button"
+          onClick={() => { setSearchInput(''); updateFilters({ search: '', category: '', sort: 'name-asc' }) }}>Clear filters</button>}
+      </div>}
       {products.data?.items.length === 0 && <div className="panel empty"><h2>{search || category ? 'No matching products' : 'Stock will appear here'}</h2>
         <p className="muted">{search || category ? 'Try a different search or category.' : 'This pickup point has no listed products yet.'}</p></div>}
       {Boolean(products.data?.items.length) && <div className="product-grid">
@@ -292,6 +297,7 @@ export function Cart() {
   const [useWallet, setUseWallet] = useState(false)
   const checkout = useRef(null)
   const subtotal = basket.reduce((total, entry) => total + entry.pricePaise * entry.quantity, 0)
+  const units = basket.reduce((total, entry) => total + entry.quantity, 0)
   async function reserve() {
     setBusy(true); setError('')
     const items = entries.map(entry => ({ productId: entry.id, quantity: entry.quantity }))
@@ -309,7 +315,12 @@ export function Cart() {
     {reorder && entries.length > 0 && <p className="notice" role="status">Reorder items copied at current prices.{reorder.skipped.length > 0 && <> Could not add {reorder.skipped.join(', ')}.</>}</p>}
     {pending && <div className="notice banner"><span>You already have an unpaid reservation.</span><Link to={'/orders/' + pending._id}>Open reservation</Link></div>}
     {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
-      : <div className="two-column"><ul className="panel item-list basket-list">
+      : <>
+        <a className="basket-review-link" href="#basket-summary">
+          <span><strong>{units} {units === 1 ? 'item' : 'items'}</strong><span>Review basket <span aria-hidden="true">↓</span></span></span>
+          <span><small>Items subtotal</small><strong>{money(subtotal)}</strong></span>
+        </a>
+        <div className="two-column basket-layout"><ul className="panel item-list basket-list">
         {basket.map(entry => <li key={entry.id}>
           <div className="basket-item"><div className="basket-thumbnail" aria-hidden="true"><ProductImage product={entry} key={entry.imageUrl} lazy /></div>
             <div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span>
@@ -317,7 +328,7 @@ export function Cart() {
           </div>
           <div className="basket-item-controls"><Quantity product={entry} quantity={entry.quantity} change={change} /><strong>{money(entry.pricePaise * entry.quantity)}</strong></div>
         </li>)}
-      </ul><aside className="panel summary">
+      </ul><aside className="panel summary basket-summary" id="basket-summary" tabIndex={-1}>
         <h2>Basket summary</h2>
         <dl><div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
         <Feedback resource={wallet} loading="Checking wallet balance…" />
@@ -331,7 +342,7 @@ export function Cart() {
         {pickup.data && !pickup.data.pickupPoint && <Link to="/address">Choose a served address</Link>}
         {error && <p className="error" role="alert">{error}</p>}
         <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !stock.data || shortStock}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
-      </aside></div>}
+      </aside></div></>}
   </div>
 }
 
