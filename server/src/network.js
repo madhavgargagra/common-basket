@@ -31,7 +31,7 @@ const staff = z.strictObject({
   warehouseId: id.nullable().optional(),
   active: z.boolean().optional()
 })
-const page = z.object({
+export const pagination = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25)
 })
@@ -54,7 +54,7 @@ function customerPoint(point) {
 }
 
 export async function list(model, query, filter = {}, map = item => item) {
-  const { page: current, limit } = page.parse(query)
+  const { page: current, limit } = pagination.parse(query)
   const [items, total] = await Promise.all([
     model.find(filter).sort({ _id: -1 }).skip((current - 1) * limit).limit(limit),
     model.countDocuments(filter)

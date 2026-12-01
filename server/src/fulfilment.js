@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { allow, limiter, requireAuth } from './auth.js'
 import { HttpError, id } from './http.js'
 import { Audit, Batch, Inventory, InventoryAdjustment, Order, PickupPoint, Settings, Trip, User } from './models.js'
-import { findRecord, list, mutation } from './network.js'
+import { findRecord, list, mutation, pagination } from './network.js'
 import { notify, notifyAdmins } from './notifications.js'
 import { lockPickupPoint, restoreStock, returnOrder, walletMovement } from './order-service.js'
 
@@ -229,21 +229,49 @@ export function fulfilmentRoutes(config) {
     const trip = await findRecord(Trip, req.params.id, driverScope(req.user))
     const stop = getStop(trip, req.params.stopId)
     const filter = { tripId: trip.id, batchId: { $in: stop.batchIds }, ...activeOrders }
-    const result = await list(Order, req.query, filter)
-    const customers = await User.find({ _id: { $in: result.items.map(order => order.customerId) } })
-      .select(req.user.role === 'DELIVERY' ? 'name phone' : 'name')
-    const contactById = new Map(customers.map(customer => [customer.id, customer]))
-    const openStop = ['PLANNED', 'ARRIVED', 'WAITING'].includes(stop.status) &&
-      ['DISPATCHED', 'IN_PROGRESS'].includes(trip.status)
-    res.set('Cache-Control', 'private, no-store').json({ ...result, items: result.items.map(order => ({
-      id: order.id, fulfilmentStatus: order.fulfilmentStatus,
-      customerId: order.customerId, customerName: contactById.get(String(order.customerId))?.name,
-      ...(req.user.role === 'DELIVERY' && openStop && ['DISPATCHED', 'AT_PICKUP_POINT'].includes(order.fulfilmentStatus) &&
-        { customerPhone: contactById.get(String(order.customerId))?.phone }),
-      items: order.items.filter(item => item.quantity > item.unavailableQuantity).map(item => ({
-        name: item.name, quantity: item.quantity - item.unavailableQuantity
+    const canContact = req.user.role === 'DELIVERY' && ['PLANNED', 'ARRIVED', 'WAITING'].includes(stop.status) &&
+      ['CONFIRMED', 'DISPATCHED', 'IN_PROGRESS'].includes(trip.status)
+    const waitingStatuses = ['READY_FOR_DISPATCH', 'DISPATCHED', 'AT_PICKUP_POINT']
+    const orderDetails = order => ({
+      id: order.id,
+      items: order.items.filter(item => item.quantity > (item.unavailableQuantity ?? 0)).map(item => ({
+        name: item.name, quantity: item.quantity - (item.unavailableQuantity ?? 0)
       }))
-    })) })
+    })
+    async function contacts(orders) {
+      const customers = await User.find({ _id: { $in: orders.map(order => order.customerId) } })
+        .select(canContact ? 'name phone' : 'name')
+      return new Map(customers.map(customer => [customer.id, customer]))
+    }
+    function customerDetails(order, byId) {
+      const customer = byId.get(String(order.customerId))
+      return {
+        customerId: order.customerId, customerName: customer?.name,
+        ...(canContact && waitingStatuses.includes(order.fulfilmentStatus) && { customerPhone: customer?.phone })
+      }
+    }
+
+    res.set('Cache-Control', 'private, no-store')
+    if (req.query.grouped !== 'true') {
+      const result = await list(Order, req.query, filter)
+      const byId = await contacts(result.items)
+      return res.json({ ...result, items: result.items.map(order => ({
+        ...orderDetails(order), ...customerDetails(order, byId), fulfilmentStatus: order.fulfilmentStatus
+      })) })
+    }
+
+    const { page, limit } = pagination.parse(req.query)
+    const orders = await Order.find(filter).select('batchId customerId fulfilmentStatus items +pickupCode').sort({ _id: -1 })
+    // Group before pagination so one pickup never appears as two forms on different pages.
+    const groups = [...Map.groupBy(orders, order => order.pickupCode && waitingStatuses.includes(order.fulfilmentStatus)
+      ? `${order.batchId}:${order.customerId}:${order.fulfilmentStatus}:${order.pickupCode}` : order.id).values()]
+    const visible = groups.slice((page - 1) * limit, page * limit)
+    const byId = await contacts(visible.map(group => group[0]))
+    res.json({ page, limit, total: groups.length, items: visible.map(group => {
+      const first = group[0]
+      return { id: first.id, fulfilmentStatus: first.fulfilmentStatus, ...customerDetails(first, byId),
+        orders: group.map(orderDetails) }
+    }) })
   })
 
   router.post('/trips/plan', ...admin, async (req, res) => {

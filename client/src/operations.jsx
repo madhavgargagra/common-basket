@@ -447,21 +447,42 @@ function Stop({ stop, path, driver, live, serverNow, done }) {
 
 function StopOrders({ path, status, driver, canVerify }) {
   const [page, setPage] = useState(1)
-  const resource = useResource(`${path}/orders?page=${page}`)
+  const [pickupResult, setPickupResult] = useState(null)
+  const resource = useResource(`${path}/orders?grouped=true&page=${page}`)
   const orders = { ...resource, page, setPage }
-  React.useEffect(() => { resource.reload() }, [status, resource.reload])
-  return <><List resource={orders} empty="No orders at this stop.">{order => <div>
-    <strong>Order {recordId(order).slice(-8)} · {label(order.fulfilmentStatus)}</strong>
-    {driver && <div className="pickup-contact">
-      <strong>{order.customerName || 'Customer'}</strong>
-      <div className="muted">Customer ID <code>{order.customerId}</code></div>
-      {order.customerPhone && <a href={'tel:' + order.customerPhone}>{order.customerPhone}</a>}
-    </div>}
-    <p>{order.items.map(item => `${item.name} × ${item.quantity}`).join(', ')}</p>
-    {canVerify && order.fulfilmentStatus === 'AT_PICKUP_POINT' && <Action title="Verify pickup" path={path + '/verify-pickup'} fields={[
-      field('code', 'Pickup code', { pattern: '[0-9]{6}', maxLength: 6, inputMode: 'numeric', autoComplete: 'off' })
-    ]} payload={data => ({ ...data, orderId: recordId(order) })} done={resource.reload} />}
-  </div>}</List><Pager resource={orders} /></>
+  useEffect(() => { resource.reload() }, [status, resource.reload])
+  useEffect(() => {
+    if (resource.data) setPage(current => Math.min(current, Math.max(1, Math.ceil(resource.data.total / resource.data.limit))))
+  }, [resource.data])
+  return <>
+    {pickupResult && <p className="notice" role="status">{pickupResult.count === 1 ? 'Order collected.' : `${pickupResult.count} orders collected with one code.`}</p>}
+    <List resource={orders} empty="No orders at this stop.">{pickup => {
+      const items = pickup.orders ?? [pickup]
+      const collected = pickupResult?.ids.has(recordId(pickup))
+      const pickupStatus = collected && pickup.fulfilmentStatus === 'AT_PICKUP_POINT' ? 'COLLECTED' : pickup.fulfilmentStatus
+      return <div>
+        <strong>{items.length === 1 ? `Order ${recordId(items[0]).slice(-8)}` : `${items.length} orders · One pickup code`} · {label(pickupStatus)}</strong>
+        {driver && <div className="pickup-contact">
+          <strong>{pickup.customerName || 'Customer'}</strong>
+          <div className="muted">Customer ID <code>{pickup.customerId}</code></div>
+          {!collected && pickup.customerPhone &&
+            <a href={'tel:' + pickup.customerPhone}>Call customer · {pickup.customerPhone}</a>}
+        </div>}
+        {items.map(order => <p key={recordId(order)}>
+          {items.length > 1 && <strong>Order {recordId(order).slice(-8)} · </strong>}
+          {order.items.map(item => `${item.name} × ${item.quantity}`).join(', ')}
+        </p>)}
+        {canVerify && pickupStatus === 'AT_PICKUP_POINT' && <Action title={items.length === 1 ? 'Verify pickup' : `Verify all ${items.length} orders`}
+          path={path + '/verify-pickup'} fields={[
+            field('code', 'Pickup code', { pattern: '[0-9]{6}', maxLength: 6, inputMode: 'numeric', autoComplete: 'off' })
+          ]} payload={data => ({ ...data, orderId: recordId(pickup) })} done={result => {
+            const ids = result.orderIds ?? [result.orderId]
+            setPickupResult(previous => ({ count: ids.length, ids: new Set([...(previous?.ids ?? []), ...ids]) }))
+            resource.reload()
+          }} />}
+      </div>
+    }}</List><Pager resource={orders} />
+  </>
 }
 
 function Expenses({ path, trip, admin, reload }) {

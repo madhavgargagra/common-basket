@@ -340,6 +340,10 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const assignment = once(driverSocket, 'notification:new', { signal: AbortSignal.timeout(5000) })
   await post(tripPath + '/confirm', 200, {}, admin)
   assert.equal((await assignment)[0].type, 'DRIVER_TRIP_ASSIGNED')
+  const confirmedStop = tripPath + '/stops/' + plan.trip.stops[0]._id + '/orders?grouped=true'
+  assert.equal((await call(confirmedStop, 200, { token: driverToken })).data.items[0].customerPhone, '+16505550103')
+  assert.equal((await call(confirmedStop, 200, { token: admin })).data.items[0].customerPhone, undefined)
+  await call(confirmedStop, 404, { token: otherDriverToken })
   const dispatch = once(driverSocket, 'notification:new', { signal: AbortSignal.timeout(5000) })
   await post(tripPath + '/dispatch', 200, {}, admin)
   assert.equal((await dispatch)[0].type, 'DRIVER_TRIP_DISPATCHED')
@@ -365,9 +369,23 @@ test('password authentication and order lifecycle through trip settlement', { ti
     const code = details[0].data.pickupCode
     assert.match(code, /^\d{6}$/)
     assert(details.every(detail => detail.data.pickupCode === code))
+    const groupedPath = stopPath + '/orders?grouped=true&limit=1'
+    const grouped = (await call(groupedPath, 200, { token: driverToken })).data
+    assert.equal(grouped.total, 1)
+    assert.deepEqual(grouped.items[0].orders.map(item => item.id).sort(), [...orders].sort())
+    assert.equal(grouped.items[0].customerPhone, '+16505550103')
+    assert.equal(grouped.items[0].pickupCode, undefined)
+    assert(grouped.items[0].orders.every(item => item.pickupCode === undefined))
+    if (orders.length === 2) {
+      const legacyCode = code === '000000' ? '000001' : '000000'
+      await Order.updateOne({ _id: orders[1] }, { pickupCode: legacyCode })
+      assert.equal((await call(groupedPath, 200, { token: driverToken })).data.total, 2)
+      await Order.updateOne({ _id: orders[1] }, { pickupCode: code })
+    }
     const verified = await post(stopPath + '/verify-pickup', 200, { orderId: orders[0], code }, driverToken)
     assert.deepEqual(verified.data.orderIds.sort(), orders.sort())
     assert((await call(stopPath + '/orders', 200, { token: driverToken })).data.items.every(item => !item.customerPhone))
+    assert((await call(groupedPath, 200, { token: driverToken })).data.items.every(item => !item.customerPhone))
     await patch(stopPath, 200, { status: 'COMPLETED' }, driverToken)
   }
   const form = new FormData()
