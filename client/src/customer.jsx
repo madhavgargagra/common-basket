@@ -4,6 +4,12 @@ import { dateTime, label, loadRazorpay, money } from './api'
 import { useResource, useSession } from './session'
 
 const CartContext = createContext(null)
+const productSortOptions = [
+  ['name-asc', 'Name A to Z'],
+  ['name-desc', 'Name Z to A'],
+  ['price-asc', 'Price low to high'],
+  ['price-desc', 'Price high to low']
+]
 
 export function CartProvider({ scope, children }) {
   const key = 'common-basket-cart:' + scope
@@ -95,6 +101,7 @@ export function Shop() {
   const [filters, setFilters] = useSearchParams()
   const search = filters.get('search') ?? ''
   const category = filters.get('category') ?? ''
+  const sort = productSortOptions.find(([value]) => value === filters.get('sort'))?.[0] ?? 'name-asc'
   const pageValue = Number(filters.get('page'))
   const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
   const [searchInput, setSearchInput] = useState(search)
@@ -117,15 +124,20 @@ export function Shop() {
     })
   }
   const shopPath = filters.size ? `/shop?${filters}` : '/shop'
-  function updateFilters(search, category, page = 1) {
-    setFilters({ ...(search && { search }), ...(category && { category }), ...(page > 1 && { page: String(page) }) })
+  function updateFilters({ search: nextSearch = search, category: nextCategory = category, sort: nextSort = sort, page: nextPage = 1 }) {
+    const next = new URLSearchParams()
+    if (nextSearch) next.set('search', nextSearch)
+    if (nextCategory) next.set('category', nextCategory)
+    if (nextSort !== 'name-asc') next.set('sort', nextSort)
+    if (nextPage > 1) next.set('page', String(nextPage))
+    setFilters(next)
   }
   useEffect(() => { setSearchInput(search) }, [search])
   const hasAddress = Boolean(session.user.address?.pincode)
   const pickup = useResource(hasAddress ? '/pickup-points/me' : null)
   const servable = Boolean(pickup.data?.pickupPoint)
   const categories = useResource(servable ? '/categories?limit=100' : null)
-  const query = new URLSearchParams({ page: String(page), limit: '12', ...(search && { search }), ...(category && { categoryId: category }) })
+  const query = new URLSearchParams({ page: String(page), limit: '12', sort, ...(search && { search }), ...(category && { categoryId: category }) })
   const products = useResource(servable ? '/products?' + query : null)
   const batch = useResource(servable ? '/batches/current' : null)
 
@@ -141,16 +153,21 @@ export function Shop() {
     </div> : null}
     {servable && <>
       <div className="shop-tools">
-        <form className="search" role="search" onSubmit={event => { event.preventDefault(); updateFilters(searchInput.trim(), category) }}>
+        <form className="search" role="search" onSubmit={event => { event.preventDefault(); updateFilters({ search: searchInput.trim() }) }}>
           <label className="visually-hidden" htmlFor="product-search">Search products</label>
           <input id="product-search" placeholder="Search products" maxLength={80} value={searchInput} onChange={event => setSearchInput(event.target.value)} />
           <button className="button button-outline">Search</button>
-          {search && <button type="button" className="text-button" onClick={() => updateFilters('', category)}>Clear</button>}
+          {search && <button type="button" className="text-button" onClick={() => updateFilters({ search: '' })}>Clear</button>}
         </form>
-        <label className="select-label"><span className="visually-hidden">Category</span><select value={category} onChange={event => updateFilters(search, event.target.value)}>
-          <option value="">All categories</option>
-          {categories.data?.items.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}
-        </select></label>
+        <div className="shop-filters">
+          <label>Category<select value={category} onChange={event => updateFilters({ category: event.target.value })}>
+            <option value="">All categories</option>
+            {categories.data?.items.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}
+          </select></label>
+          <label>Sort by<select value={sort} onChange={event => updateFilters({ sort: event.target.value })}>
+            {productSortOptions.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+          </select></label>
+        </div>
       </div>
       {batch.data && <BatchProgress result={batch.data} />}
       <Feedback resource={products} loading="Loading local stock…" />
@@ -178,7 +195,7 @@ export function Shop() {
           </div>
         </article>)}
       </div>}
-      <Pagination data={products.data} page={page} change={next => updateFilters(search, category, next)} />
+      <Pagination data={products.data} page={page} change={next => updateFilters({ page: next })} />
     </>}
   </div>
 }

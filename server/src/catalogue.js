@@ -33,12 +33,19 @@ const adjustment = z.strictObject({
   unavailableDelta: z.number().int().min(-1_000_000).max(1_000_000).default(0),
   reason: name
 }).refine(data => data.availableDelta || data.unavailableDelta, 'Specify a stock change.')
+const catalogueSort = {
+  'name-asc': { name: 1, id: 1 },
+  'name-desc': { name: -1, id: 1 },
+  'price-asc': { pricePaise: 1, name: 1, id: 1 },
+  'price-desc': { pricePaise: -1, name: 1, id: 1 }
+}
 const catalogueQuery = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   ids: z.string().transform(value => value.split(',')).pipe(z.array(id).min(1).max(30)).optional(),
   categoryId: id.optional(),
-  search: z.string().trim().max(80).optional()
+  search: z.string().trim().max(80).optional(),
+  sort: z.enum(Object.keys(catalogueSort)).default('name-asc')
 })
 
 export async function customerWarehouse(user) {
@@ -103,10 +110,10 @@ export function catalogueRoutes(config) {
     const [{ items, count }] = await Product.aggregate([
       ...productPipeline(warehouseId, query),
       { $facet: {
-        items: [{ $sort: { name: 1, id: 1 } }, { $skip: (query.page - 1) * query.limit }, { $limit: query.limit }],
+        items: [{ $sort: catalogueSort[query.sort] }, { $skip: (query.page - 1) * query.limit }, { $limit: query.limit }],
         count: [{ $count: 'total' }]
       } }
-    ])
+    ]).collation({ locale: 'en', strength: 2 })
     res.json({ items, total: count[0]?.total ?? 0, page: query.page, limit: query.limit })
   })
   router.get('/products/:id', auth, allow('CUSTOMER'), async (req, res) => {

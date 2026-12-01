@@ -18,3 +18,29 @@
   --shadow: color-mix(in srgb, var(--green-dark) 16%, transparent);
   --shadow-strong: color-mix(in srgb, var(--green-dark) 28%, transparent);
 }
+
+select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: .65rem 2.45rem .65rem .8rem;
+  appearance: none;
+  border: 1px solid var(--input-line);
+  border-radius: .65rem;
+  background:
+    linear-gradient(45deg, transparent 42%, var(--green) 43% 62%, transparent 63%) right 1.15rem center / 6px 8px no-repeat,
+    linear-gradient(-45deg, transparent 42%, var(--green) 43% 62%, transparent 63%) right .8rem center / 6px 8px no-repeat,
+    var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: max(1rem, 1em);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+select:not(:disabled):hover { border-color: var(--green); background-color: var(--wash); }
+select:focus-visible { border-color: var(--green); }
+select:disabled { cursor: not-allowed; opacity: .65; }
+@media (forced-colors: active) {
+  select { appearance: auto; background: Canvas; }
+}
