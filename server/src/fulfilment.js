@@ -244,7 +244,12 @@ export function fulfilmentRoutes(config) {
     res.json({ id: order.id, returnedAt: order.returnedAt })
   })
 
-  router.get('/trips', ...delivery, async (req, res) => res.json(await list(Trip, req.query, driverScope(req.user))))
+  router.get('/trips', ...delivery, async (req, res) => {
+    const { stage } = z.object({ stage: z.literal('active').optional() }).parse(req.query)
+    const scope = driverScope(req.user)
+    if (stage) scope.status = { $in: ['CONFIRMED', 'DISPATCHED', 'IN_PROGRESS'] }
+    res.json(await list(Trip, req.query, scope))
+  })
   router.get('/trips/:id', ...delivery, async (req, res) => {
     const trip = await findRecord(Trip, req.params.id, driverScope(req.user))
     const data = trip.toObject()
@@ -268,9 +273,9 @@ export function fulfilmentRoutes(config) {
         name: item.name, quantity: item.quantity - (item.unavailableQuantity ?? 0)
       }))
     })
-    async function contacts(orders) {
+    async function contacts(orders, includePhone = canContact) {
       const customers = await User.find({ _id: { $in: orders.map(order => order.customerId) } })
-        .select(canContact ? 'name phone' : 'name')
+        .select(includePhone ? 'name phone' : 'name')
       return new Map(customers.map(customer => [customer.id, customer]))
     }
     function customerDetails(order, byId) {
@@ -290,14 +295,24 @@ export function fulfilmentRoutes(config) {
       })) })
     }
 
-    const { page, limit } = pagination.parse(req.query)
+    const { page, limit, search, pickup } = pagination.extend({
+      search: z.string().trim().toLowerCase().max(120).optional(),
+      pickup: z.enum(['awaiting', 'collected']).optional()
+    }).parse(req.query)
+    if (pickup === 'awaiting') filter.fulfilmentStatus = { $in: waitingStatuses }
+    if (pickup === 'collected') filter.fulfilmentStatus = { $in: ['COLLECTED', 'DELIVERED'] }
     const orders = await Order.find(filter).select('batchId customerId fulfilmentStatus items +pickupCode').sort({ _id: -1 })
     // Group before pagination so one pickup never appears as two forms on different pages.
     const groups = [...Map.groupBy(orders, order => order.pickupCode && waitingStatuses.includes(order.fulfilmentStatus)
       ? `${order.batchId}:${order.customerId}:${order.fulfilmentStatus}:${order.pickupCode}` : order.id).values()]
-    const visible = groups.slice((page - 1) * limit, page * limit)
+    const names = search ? await contacts(orders, false) : null
+    const reference = search?.replace(/^#/, '')
+    const matching = search ? groups.filter(group =>
+      names.get(String(group[0].customerId))?.name?.toLowerCase().includes(search) ||
+      (reference && group.some(order => order.id.endsWith(reference)))) : groups
+    const visible = matching.slice((page - 1) * limit, page * limit)
     const byId = await contacts(visible.map(group => group[0]))
-    res.json({ page, limit, total: groups.length, items: visible.map(group => {
+    res.json({ page, limit, total: matching.length, items: visible.map(group => {
       const first = group[0]
       return { id: first.id, fulfilmentStatus: first.fulfilmentStatus, ...customerDetails(first, byId),
         orders: group.map(orderDetails) }

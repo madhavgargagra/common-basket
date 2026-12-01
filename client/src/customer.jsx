@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { dateTime, label, loadRazorpay, money } from './api'
 import { useResource, useSession } from './session'
 import { Dropdown } from './dropdown'
+import { clockTime, useRemainingSeconds } from './countdown'
 
 const CartContext = createContext(null)
 const nameSortOptions = [
@@ -368,6 +369,9 @@ export function OrderList() {
           {order.paymentStatus === 'PAID' && <span className="muted">{order.isHeld ? 'Pickup on hold' : label(order.fulfilmentStatus)}</span>}
         </div>
         <strong>{money(order.subtotalPaise + order.deliveryFeePaise)}</strong>
+        {order.paymentStatus === 'PENDING' && <Link className="button button-dark" to={`/orders/${order._id}#order-payment`}>{order.gatewayPaise ? 'Pay now' : 'Confirm order'}</Link>}
+        {order.paymentStatus === 'PAID' && !order.isHeld && ['DISPATCHED', 'AT_PICKUP_POINT'].includes(order.fulfilmentStatus) &&
+          <Link className="button button-dark" to={`/orders/${order._id}#order-pickup`}>Show pickup code</Link>}
         {order.paymentStatus !== 'PENDING' && order.items.length > 0 && <Reorder orderId={order._id} />}
       </li>)}
     </ul>}
@@ -624,15 +628,24 @@ export function Notifications() {
 
 export function OrderDetail() {
   const { orderId } = useParams()
+  const { hash } = useLocation()
   const { api } = useSession()
   const detail = useResource('/orders/' + orderId)
   const order = detail.data
+  const hasOrder = Boolean(order)
+  const pendingPayment = order?.paymentStatus === 'PENDING'
+  const remaining = useRemainingSeconds(pendingPayment ? order.expiresAt : null, order?.serverNow)
   const reload = detail.reload
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [cancelOrderId, setCancelOrderId] = useState(null)
   const watchCancellation = order?.paymentStatus === 'PAID' && (order.isHeld || order.fulfilmentStatus === 'IN_OPEN_BATCH')
+  useEffect(() => {
+    if (hasOrder && ['#order-payment', '#order-pickup'].includes(hash)) {
+      document.getElementById(hash.slice(1))?.focus()
+    }
+  }, [hasOrder, hash, orderId])
   useEffect(() => {
     if (watchCancellation) {
       const timer = setInterval(reload, 30_000)
@@ -656,10 +669,16 @@ export function OrderDetail() {
     <div className="page-heading"><div><h1>Order #{orderId.slice(-6).toUpperCase()}</h1>{order && <p className="muted">{dateTime(order.createdAt)}</p>}</div>
       {order && <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>}</div>
     <Feedback resource={detail} loading="Loading order details…" />
-    {order?.paymentStatus === 'PENDING' && <a className="button button-dark order-payment-link" href="#order-payment">Review payment</a>}
+    {pendingPayment && <div className="reservation-notice">
+      <div role="timer" aria-label="Reservation time remaining">
+        <span>{remaining === 0 ? 'Reservation expired' : 'Time left to complete payment'}</span>
+        {remaining > 0 && <strong>{clockTime(remaining)}</strong>}
+      </div>
+      {remaining > 0 && <a className="button button-dark order-payment-link" href="#order-payment">{order.gatewayPaise ? 'Pay now' : 'Confirm order'}</a>}
+    </div>}
     {order && <div className="two-column">
       <div className="stack">
-        <article className="panel order-pickup"><h2>Pickup</h2>
+        <article className="panel order-pickup" id="order-pickup" tabIndex={-1}><h2>{order.fulfilmentStatus === 'AT_PICKUP_POINT' ? 'Ready for pickup' : 'Pickup'}</h2>
           <p><strong>{order.pickupPoint?.name ?? 'Assigned pickup point'}</strong>{order.pickupPoint?.address && <><br />{order.pickupPoint.address}</>}</p>
           <p className={`status-pill ${['AT_PICKUP_POINT', 'COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus) ? 'status-paid' : ''}`}>{label(order.fulfilmentStatus)}</p>
           {order.isHeld && <p className="notice">Your pickup is on hold. Check again for updates.</p>}
@@ -701,7 +720,7 @@ export function OrderDetail() {
         </div>}
         {order.paymentStatus === 'PENDING' && <div className="stack">
           <p className="muted">Stock reserved until {dateTime(order.expiresAt)}.</p>
-          <button className="button button-dark" disabled={busy || Date.parse(order.expiresAt) <= Date.now()} onClick={() => action(async () => {
+          <button className="button button-dark" disabled={busy || remaining === null || remaining === 0} onClick={() => action(async () => {
             const data = await api('/payments/create', { method: 'POST', body: { orderId } })
             if (!data.checkout) return
             if (!data.checkout.key.startsWith('rzp_test_')) throw new Error('Expected a Razorpay Test Mode checkout.')

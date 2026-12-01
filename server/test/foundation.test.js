@@ -193,6 +193,10 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await patch('/inventory/' + stock._id, 422, { availableDelta: -6, reason: 'Invalid' }, managerToken)
   await patch('/inventory/' + stock._id, 200, { availableDelta: -2, unavailableDelta: 2, reason: 'Damage' }, managerToken)
   assert.equal(await InventoryAdjustment.countDocuments({ inventoryId: stock._id }), 2)
+  assert.equal((await call('/inventory?search=rice-1', 200, { token: managerToken })).data.items[0]._id, stock._id)
+  assert.equal((await call('/inventory?search=Pasta', 200, { token: managerToken })).data.total, 0)
+  assert.equal((await call('/inventory?search=Pasta', 200, { token: admin })).data.total, 1)
+  assert.equal((await call('/inventory?search=.*', 200, { token: admin })).data.total, 0)
   const products = (await call('/products?search=rice', 200, { token: customer })).data
   assert.equal(products.total, 1)
   assert.equal(products.items[0].available, 3)
@@ -227,6 +231,11 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await once(socket, 'connect', { signal: AbortSignal.timeout(5000) })
   const stockUpdate = waitForEvent(socket, 'resource:changed', resource => resource === 'stock')
   const first = (await post('/orders', 201, cart, customer)).data
+  const reserved = (await call('/orders/' + first._id, 200, { token: customer })).data
+  assert(Date.parse(reserved.serverNow) < Date.parse(reserved.expiresAt))
+  const pending = (await call('/admin/pending-payments', 200, { token: admin })).data
+  assert.deepEqual(pending.items.map(item => item.id), [first._id])
+  await call('/admin/pending-payments', 403, { token: managerToken })
   assert.equal(Date.parse(first.expiresAt) - Date.parse(first.createdAt) >= 299_000, true)
   assert.equal(Date.parse(first.expiresAt) - Date.parse(first.createdAt) <= 300_000, true)
   assert.deepEqual(await stockUpdate, ['stock'])
@@ -246,6 +255,8 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal(liveOrder.paymentStatus, 'PAID')
   await capture(firstPayment)
   const open = (await call('/batches/current', 200, { token: customer })).data.batch
+  assert.equal((await call('/batches?status=OPEN', 200, { token: managerToken })).data.items[0]._id, open._id)
+  assert.equal((await call('/batches?status=LOCKED', 200, { token: managerToken })).data.total, 0)
   assert.equal(open.orderCount, 1)
   const openOrder = (await call('/orders/' + first._id, 200, { token: customer })).data
   assert.equal(openOrder.cancellation.mayKeepDeliveryFee, true)
@@ -347,6 +358,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await once(driverSocket, 'connect', { signal: AbortSignal.timeout(5000) })
   const assignment = once(driverSocket, 'notification:new', { signal: AbortSignal.timeout(5000) })
   await post(tripPath + '/confirm', 200, {}, admin)
+  assert.equal((await call('/trips?stage=active', 200, { token: admin })).data.items[0]._id, plan.trip._id)
   assert.equal((await assignment)[0].type, 'DRIVER_TRIP_ASSIGNED')
   const confirmedStop = tripPath + '/stops/' + plan.trip.stops[0]._id + '/orders?grouped=true'
   assert.equal((await call(confirmedStop, 200, { token: driverToken })).data.items[0].customerPhone, '+16505550103')
@@ -379,6 +391,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
     assert(details.every(detail => detail.data.pickupCode === code))
     const groupedPath = stopPath + '/orders?grouped=true&limit=1'
     const grouped = (await call(groupedPath, 200, { token: driverToken })).data
+    assert.equal((await call(groupedPath + '&pickup=awaiting&search=customer', 200, { token: driverToken })).data.total, 1)
+    assert.equal((await call(groupedPath + '&search=' + encodeURIComponent('#' + orders.at(-1).slice(-6).toUpperCase()), 200, { token: driverToken })).data.items[0].orders.length, orders.length)
+    assert.equal((await call(groupedPath + '&search=missing', 200, { token: driverToken })).data.total, 0)
     assert.equal(grouped.total, 1)
     assert.deepEqual(grouped.items[0].orders.map(item => item.id).sort(), [...orders].sort())
     assert.equal(grouped.items[0].customerPhone, '+16505550103')
@@ -394,6 +409,10 @@ test('password authentication and order lifecycle through trip settlement', { ti
     assert.deepEqual(verified.data.orderIds.sort(), orders.sort())
     assert((await call(stopPath + '/orders', 200, { token: driverToken })).data.items.every(item => !item.customerPhone))
     assert((await call(groupedPath, 200, { token: driverToken })).data.items.every(item => !item.customerPhone))
+    assert.equal((await call(groupedPath + '&pickup=awaiting', 200, { token: driverToken })).data.total, 0)
+    const collected = (await call(groupedPath + '&pickup=collected&search=customer', 200, { token: driverToken })).data
+    assert.equal(collected.total, orders.length)
+    assert(collected.items.every(item => !item.customerPhone))
     await patch(stopPath, 200, { status: 'COMPLETED' }, driverToken)
   }
   const form = new FormData()
@@ -427,7 +446,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const disputePath = '/admin/disputes/' + dispute._id
   await call(disputePath, 403, { token: customer })
   await patch(disputePath, 200, { status: 'IN_REVIEW' }, admin)
+  assert.equal((await call('/admin/disputes?stage=open', 200, { token: admin })).data.items[0]._id, dispute._id)
   await patch('/admin/disputes/' + dispute._id, 200, { status: 'RESOLVED', resolution: 'Receipt reviewed.' }, admin)
+  assert.equal((await call('/admin/disputes?stage=open', 200, { token: admin })).data.total, 0)
   const updatedSettlement = (await call('/settlements/my', 200, { token: customer })).data.items[0]
   assert.equal(updatedSettlement.dispute.status, 'RESOLVED')
   assert.equal(updatedSettlement.dispute.resolution, 'Receipt reviewed.')

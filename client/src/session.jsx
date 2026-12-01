@@ -132,7 +132,7 @@ const affectedPaths = {
   catalogue: /^\/(products|categories|inventory|admin\/(products|categories))(\/|$)/,
   network: /^\/(pickup-points|products|categories|batches\/current|admin\/(pickup-points|warehouses|staff|settings|exceptions))(\/|$)/,
   batch: /^\/(batches\/current|orders\/[^/]+)$/,
-  operations: /^\/(batches(?!\/current)|trips|settlements\/my|disputes\/my|admin\/(dashboard|exceptions|disputes))(\/|$)/,
+  operations: /^\/(batches(?!\/current)|trips|settlements\/my|disputes\/my|admin\/(dashboard|exceptions|disputes|pending-payments))(\/|$)/,
   wallet: /^\/(wallet|settlements\/my)(\/|$)/,
   audit: /^\/admin\/audit-logs(\/|$)/,
   notifications: /^\/notifications(\/|$)/

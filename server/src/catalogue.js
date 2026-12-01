@@ -67,10 +67,7 @@ function productPipeline(warehouseId, query = {}, productId) {
   if (productId) filter._id = new mongoose.Types.ObjectId(productId)
   if (query.ids) filter._id = { $in: query.ids.map(value => new mongoose.Types.ObjectId(value)) }
   if (query.categoryId) filter.categoryId = new mongoose.Types.ObjectId(query.categoryId)
-  if (query.search) {
-    const expression = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-    filter.$or = [{ name: expression }, { sku: expression }]
-  }
+  if (query.search) Object.assign(filter, productSearch(query.search))
   return [
     { $match: filter },
     { $lookup: { from: 'categories', localField: 'categoryId', foreignField: '_id', as: 'category' } },
@@ -86,6 +83,11 @@ function productPipeline(warehouseId, query = {}, productId) {
       categoryId: 1, categoryName: '$category.name', available: '$stock.available'
     } }
   ]
+}
+
+function productSearch(search) {
+  const expression = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+  return { $or: [{ name: expression }, { sku: expression }] }
 }
 
 async function recordAdjustment(record, actorId, data, session) {
@@ -149,9 +151,13 @@ export function catalogueRoutes(config) {
 
   const operations = [auth, allow('ADMIN', 'WAREHOUSE_MANAGER')]
   router.get('/inventory', ...operations, async (req, res) => {
-    const query = z.object({ warehouseId: id.optional(), productId: id.optional() }).parse(req.query)
+    const query = z.object({ warehouseId: id.optional(), productId: id.optional(), search: z.string().trim().max(80).optional() }).parse(req.query)
     const scope = warehouseScope(req.user, query.warehouseId)
     if (query.productId) scope.productId = query.productId
+    if (query.search) {
+      const matches = await Product.find({ ...productSearch(query.search), ...(query.productId && { _id: query.productId }) }).distinct('_id')
+      scope.productId = { $in: matches }
+    }
     const result = await list(Inventory, req.query, scope)
     const [products, warehouses] = await Promise.all([
       Product.find({ _id: { $in: result.items.map(item => item.productId) } }).select('name'),

@@ -114,6 +114,11 @@ export function networkRoutes(config) {
     ])
     res.json({ openBatches, pendingOrders, activeTrips, unresolvedDisputes })
   })
+  router.get('/admin/pending-payments', async (req, res) => {
+    res.json(await list(Order, req.query, { paymentStatus: 'PENDING' }, order => ({
+      id: order.id, createdAt: order.createdAt, expiresAt: order.expiresAt, gatewayPaise: order.gatewayPaise
+    })))
+  })
   router.get('/admin/warehouses', async (req, res) => res.json(await list(Warehouse, req.query)))
   router.post('/admin/warehouses', async (req, res) => {
     const record = await Warehouse.create(warehouse.parse(req.body))

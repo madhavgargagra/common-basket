@@ -3,9 +3,10 @@ import { Link, NavLink, Navigate, useLocation, useNavigate, useParams, useSearch
 import { dateTime, label, money } from './api'
 import { useResource, useSession } from './session'
 import { Dropdown, FormDropdown } from './dropdown'
+import { clockTime, useRemainingSeconds } from './countdown'
 
 const sections = {
-  ADMIN: [['overview', 'Overview'], ['catalogue', 'Catalogue'], ['network', 'Warehouses & staff'], ['stock', 'Stock'], ['batches', 'Batches'], ['trips', 'Trips'], ['exceptions', 'Exceptions'], ['disputes', 'Disputes'], ['settings', 'Delivery settings'], ['audit', 'Audit log']],
+  ADMIN: [['overview', 'Overview'], ['catalogue', 'Catalogue'], ['network', 'Warehouses & staff'], ['stock', 'Stock'], ['batches', 'Batches'], ['trips', 'Trips'], ['exceptions', 'Exceptions'], ['payments', 'Pending payments'], ['disputes', 'Disputes'], ['settings', 'Delivery settings'], ['audit', 'Audit log']],
   WAREHOUSE_MANAGER: [['stock', 'Stock'], ['batches', 'Batches']],
   DELIVERY: [['trips', 'Assigned trips']]
 }
@@ -14,9 +15,10 @@ const adminGroups = [
   ['Overview', ['overview']],
   ['Inventory and fulfilment', ['stock', 'batches', 'trips', 'exceptions']],
   ['Catalogue and accounts', ['catalogue', 'network']],
-  ['Support and settings', ['disputes', 'settings', 'audit']]
+  ['Support and settings', ['payments', 'disputes', 'settings', 'audit']]
 ]
 
+const batchStatuses = ['OPEN', 'LOCKED', 'PREPARING', 'READY_FOR_TRIP', 'ASSIGNED_TO_TRIP', 'DISPATCHED', 'COMPLETED']
 const recordId = record => record.id ?? record._id
 const options = records => records.map(record => [recordId(record), record.name])
 const choices = values => values.map(value => [value, label(value)])
@@ -140,6 +142,9 @@ function List({ resource, empty = 'No records yet.', children }) {
 function useList(path) {
   const [page, setPage] = useState(1)
   const resource = useResource(path + (path.includes('?') ? '&' : '?') + `page=${page}`)
+  useEffect(() => {
+    if (resource.data) setPage(current => Math.min(current, Math.max(1, Math.ceil(resource.data.total / resource.data.limit))))
+  }, [resource.data])
   return { ...resource, page, setPage }
 }
 
@@ -161,6 +166,15 @@ function AddRecord({ title, children }) {
   return <details className="ops-create"><summary>{title}</summary>{children}</details>
 }
 
+function QueueSearch({ label, search, apply, maxLength = 80 }) {
+  const [draft, setDraft] = useState(search)
+  return <form className="queue-search" onSubmit={event => { event.preventDefault(); apply(draft.trim()) }}>
+    <label>{label}<input type="search" value={draft} maxLength={maxLength} enterKeyHint="search" onChange={event => setDraft(event.target.value)} /></label>
+    <div className="ops-inline-actions"><button className="button button-outline">Search</button>
+      {search && <button type="button" className="button button-outline" onClick={() => { setDraft(''); apply('') }}>Clear</button>}</div>
+  </form>
+}
+
 function Overview() {
   const stats = useResource('/admin/dashboard')
   return <div className="ops-overview">
@@ -169,10 +183,10 @@ function Overview() {
       {stats.loading && <p role="status">Loading overview…</p>}
       {stats.error && <div className="panel" role="alert"><p>{stats.error}</p><button type="button" className="button button-outline" onClick={stats.reload}>Try again</button></div>}
       {stats.data && <div className="ops-metrics">{[
-        ['openBatches', 'Open batches', 'batches'], ['pendingOrders', 'Pending payments'], ['activeTrips', 'Active trips', 'trips'], ['unresolvedDisputes', 'Open disputes', 'disputes']
-      ].map(([key, title, section]) => section
-        ? <Link className="panel ops-metric-link" to={`/operations/${section}`} key={key}><span>{title} <span aria-hidden="true">→</span></span><strong>{stats.data[key]}</strong></Link>
-        : <div className="panel" key={key}><span>{title}</span><strong>{stats.data[key]}</strong></div>)}</div>}
+        ['openBatches', 'Open batches', 'batches?status=OPEN'], ['pendingOrders', 'Pending payments', 'payments'],
+        ['activeTrips', 'Active trips', 'trips?stage=active'], ['unresolvedDisputes', 'Open disputes', 'disputes?stage=open']
+      ].map(([key, title, section]) => <Link className="panel ops-metric-link" to={`/operations/${section}`} key={key}>
+        <span>{title} <span aria-hidden="true">→</span></span><strong>{stats.data[key]}</strong></Link>)}</div>}
     </section>
     <section aria-labelledby="operations-shortcuts">
       <h2 id="operations-shortcuts">Manage operations</h2>
@@ -324,11 +338,13 @@ function Network() {
 function Stock({ admin }) {
   const warehouseList = useResource(admin ? '/admin/warehouses?limit=100' : null)
   const products = useResource(admin ? '/admin/products?limit=100' : null)
-  const stock = useList('/inventory')
+  const [search, setSearch] = useState('')
+  const stock = useList('/inventory' + (search ? '?search=' + encodeURIComponent(search) : ''))
   const reason = field('reason', 'Reason')
   return <div className="ops-grid">
     <Panel title="Inventory">
-      <List resource={stock} empty="No stock records yet.">{item => <details className="stock-record"><summary>
+      <QueueSearch label="Find a product by name or SKU" search={search} apply={next => { stock.setPage(1); setSearch(next) }} />
+      <List resource={stock} empty={search ? 'No stock records match your search.' : 'No stock records yet.'}>{item => <details className="stock-record"><summary>
         <span><strong>{item.productName || item.productId}</strong>{item.warehouseName && <small>{item.warehouseName}</small>}</span>
         <span className={`status-pill ${item.available ? 'status-paid' : ''}`}>{item.available ? `${item.available} available` : 'Out of stock'}</span>
       </summary>
@@ -349,31 +365,36 @@ function Stock({ admin }) {
 }
 
 function Batches({ admin }) {
-  const batches = useList('/batches')
   const [query, setQuery] = useSearchParams()
+  const status = batchStatuses.includes(query.get('status')) ? query.get('status') : ''
+  const batchPath = '/batches' + (status ? '?status=' + status : '')
+  const batches = useList(batchPath)
+  const queueQuery = status ? { status } : {}
   const batchId = query.get('batch')
   const selected = /^[a-f0-9]{24}$/i.test(batchId ?? '') ? batchId : null
   return <div className={`ops-grid ${selected ? 'batch-selected' : ''}`}><section className="panel ops-panel batch-queue"><h2>Batch queue</h2>
+    <div className="queue-filter"><FormDropdown label="Batch status" placeholder="All statuses" options={choices(batchStatuses)} value={status}
+      onChange={next => { batches.setPage(1); setQuery(next ? { status: next } : {}) }} /></div>
     <AddRecord title="Bulk batch actions">
-    <BulkListAction title="Start all locked batches" listPath="/batches" disabled={!batches.data?.total}
+    <BulkListAction title="Start all locked batches" listPath={batchPath} disabled={!batches.data?.total || Boolean(status && status !== 'LOCKED')}
       eligible={batch => batch.status === 'LOCKED'} apply={(api, id) => api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'PREPARING' } })}
       confirm="Start preparation for every locked batch in this queue?" done={batches.reload} />
-    <BulkListAction title="Mark all packed batches ready" listPath="/batches" disabled={!batches.data?.total}
+    <BulkListAction title="Mark all packed batches ready" listPath={batchPath} disabled={!batches.data?.total || Boolean(status && status !== 'PREPARING')}
       eligible={batch => batch.status === 'PREPARING'} apply={async (api, id) => {
         const { picking } = await api(`/batches/${id}`)
         if (!picking || picking.packed !== picking.total) return false
         return api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'READY_FOR_TRIP', requirePacked: true } })
       }} confirm="Mark every fully packed batch in this queue ready for a trip?" done={batches.reload} />
     </AddRecord>
-    <List resource={batches} empty="No batches in this queue yet.">{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong>
+    <List resource={batches} empty={status ? 'No batches match this status.' : 'No batches in this queue yet.'}>{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong>
       <small>{dateTime(batch.createdAt)} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</small>
       <span className={`status-pill ${['READY_FOR_TRIP', 'COMPLETED'].includes(batch.status) ? 'status-paid' : ''}`}>{label(batch.status)}</span></div>
-      <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ batch: recordId(batch) })}>View batch</button></>}</List>
+      <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ ...queueQuery, batch: recordId(batch) })}>View batch</button></>}</List>
     <Pager resource={batches} />
-  </section>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} />}</div>
+  </section>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} queueSearch={new URLSearchParams(queueQuery).toString()} />}</div>
 }
 
-function BatchDetail({ id, admin, reloadList }) {
+function BatchDetail({ id, admin, reloadList, queueSearch }) {
   const [page, setPage] = useState(1)
   const path = `/batches/${id}`
   const detail = useResource(`${path}?page=${page}`)
@@ -385,7 +406,7 @@ function BatchDetail({ id, admin, reloadList }) {
   const heading = useRef(null)
   useEffect(() => { heading.current.focus() }, [])
   return <section className="panel ops-panel batch-detail">
-    <Link className="back-link" to="/operations/batches">← Batch queue</Link>
+    <Link className="back-link" to={{ pathname: '/operations/batches', search: queueSearch }}>← Batch queue</Link>
     <h2 ref={heading} tabIndex={-1}>Batch {id.slice(-8)}</h2>
     {detail.loading && <p role="status">Loading batch…</p>}
     {detail.error && <p role="alert">{detail.error}</p>}
@@ -452,11 +473,12 @@ const activeTrip = status => ['DISPATCHED', 'IN_PROGRESS'].includes(status)
 const activeStop = status => ['ARRIVED', 'WAITING'].includes(status)
 
 function Trips({ admin }) {
-  const trips = useList('/trips')
   const [query, setQuery] = useSearchParams()
+  const stage = admin && query.get('stage') === 'active' ? 'active' : ''
+  const trips = useList('/trips' + (stage ? '?stage=active' : ''))
   const tripId = query.get('trip')
   const selected = /^[a-f0-9]{24}$/i.test(tripId ?? '') ? tripId : null
-  const selectTrip = id => setQuery({ trip: id })
+  const selectTrip = id => setQuery({ ...(stage && { stage }), trip: id })
   const tripQueue = !admin && trips.data ? { ...trips, data: { ...trips.data,
     items: [...trips.data.items].sort((left, right) => Number(activeTrip(right.status)) - Number(activeTrip(left.status)))
   }} : trips
@@ -464,7 +486,9 @@ function Trips({ admin }) {
     {admin && <TripPlanner onPlan={trip => { selectTrip(recordId(trip)); trips.reload() }} />}
     <div className={`ops-grid ${!admin && selected ? 'driver-trip-selected' : ''}`}>
       <section className="panel ops-panel trip-queue"><h2>{admin ? 'Trip queue' : 'Assigned trips'}</h2>
-        <List resource={tripQueue} empty={admin ? 'No trips planned yet.' : 'No trips assigned yet.'}>{trip => {
+        {admin && <div className="queue-filter"><FormDropdown label="Trip status" value={stage} placeholder="All trips" options={ [['active', 'Active trips']] }
+          onChange={next => { trips.setPage(1); setQuery(next ? { stage: next } : {}) }} /></div>}
+        <List resource={tripQueue} empty={stage ? 'No active trips.' : admin ? 'No trips planned yet.' : 'No trips assigned yet.'}>{trip => {
           const firstStop = trip.stops[0]
           return <><div><strong>{!admin && firstStop?.name ? firstStop.name : `Trip ${recordId(trip).slice(-8)}`}</strong>
             <small>{!admin && firstStop?.name && <>Trip {recordId(trip).slice(-8)} · </>}{trip.settledAt ? 'Settled' : label(trip.status)}</small>
@@ -552,27 +576,13 @@ function TripDetail({ id, admin, reloadList }) {
   </section>
 }
 
-function usePickupSeconds(deadline, serverNow) {
-  const [seconds, setSeconds] = useState(null)
-  useEffect(() => {
-    if (!deadline || !serverNow) { setSeconds(null); return }
-    const expiresAfter = Date.parse(deadline) - Date.parse(serverNow)
-    const sampledAt = performance.now()
-    const tick = () => setSeconds(Math.max(0, Math.ceil((expiresAfter - (performance.now() - sampledAt)) / 1000)))
-    tick()
-    const timer = setInterval(tick, 1000)
-    return () => clearInterval(timer)
-  }, [deadline, serverNow])
-  return seconds
-}
-
 function Stop({ stop, path, driver, live, next, serverNow, done }) {
   const [expanded, setExpanded] = useState(null)
   const status = stop.status
   const open = expanded && expanded.status === status ? expanded.open : next
   const atPickup = live && activeStop(status)
-  const seconds = usePickupSeconds(open && atPickup ? stop.pickupDeadline : null, serverNow)
-  const countdown = seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  const seconds = useRemainingSeconds(open && atPickup ? stop.pickupDeadline : null, serverNow)
+  const countdown = seconds === null ? '' : clockTime(seconds)
   return <details className={`ops-stop ${next ? 'ops-stop-next' : ''}`} open={open} onToggle={event => {
     if (event.currentTarget.open !== open) setExpanded({ status, open: event.currentTarget.open })
   }}>
@@ -593,21 +603,34 @@ function Stop({ stop, path, driver, live, next, serverNow, done }) {
 
 function StopOrders({ path, status, driver, canVerify }) {
   const [page, setPage] = useState(1)
+  const [search, setSearch] = useState('')
+  const [pickupFilter, setPickupFilter] = useState('')
   const [pickupResult, setPickupResult] = useState(null)
-  const resource = useResource(`${path}/orders?grouped=true&page=${page}`)
+  const listRoot = useRef(null)
+  const query = new URLSearchParams({ grouped: 'true', page: String(page), ...(search && { search }), ...(pickupFilter && { pickup: pickupFilter }) })
+  const resource = useResource(`${path}/orders?${query}`)
   const orders = { ...resource, page, setPage }
   useEffect(() => { resource.reload() }, [status, resource.reload])
   useEffect(() => {
     if (resource.data) setPage(current => Math.min(current, Math.max(1, Math.ceil(resource.data.total / resource.data.limit))))
   }, [resource.data])
-  return <>
+  return <div ref={listRoot}>
+    {driver && <div className="pickup-filters">
+      <QueueSearch label="Find customer or order reference" search={search} maxLength={120}
+        apply={next => { setPage(1); setSearch(next); setPickupResult(null) }} />
+      <div className="filter-buttons" role="group" aria-label="Pickup status">
+        {[['', 'All'], ['awaiting', 'Awaiting pickup'], ['collected', 'Collected']].map(([value, title]) =>
+          <button className="button button-outline" type="button" key={value} aria-pressed={pickupFilter === value}
+            onClick={() => { setPage(1); setPickupFilter(value); setPickupResult(null) }}>{title}</button>)}
+      </div>
+    </div>}
     {pickupResult && <p className="notice" role="status">{pickupResult.count === 1 ? 'Order collected.' : `${pickupResult.count} orders collected with one code.`}</p>}
-    <List resource={orders} empty="No orders at this stop.">{pickup => {
+    <List resource={orders} empty={search || pickupFilter ? 'No pickups match these filters.' : 'No orders at this stop.'}>{pickup => {
       const items = pickup.orders ?? [pickup]
       const collected = pickupResult?.ids.has(recordId(pickup))
       const pickupStatus = collected && pickup.fulfilmentStatus === 'AT_PICKUP_POINT' ? 'COLLECTED' : pickup.fulfilmentStatus
       const reference = items.length === 1 ? `Order ${recordId(items[0]).slice(-8)}` : `${items.length} orders · One pickup code`
-      return <div className={driver ? 'pickup-card' : undefined}>
+      return <div className={driver ? 'pickup-card' : undefined} data-pickup-id={driver ? recordId(pickup) : undefined} tabIndex={driver ? -1 : undefined}>
         {driver ? <>
           <div className="pickup-card-heading">
             <strong>{pickup.customerName || 'Customer'}</strong>
@@ -628,11 +651,16 @@ function StopOrders({ path, status, driver, canVerify }) {
           ]} payload={data => ({ ...data, orderId: recordId(pickup) })} done={result => {
             const ids = result.orderIds ?? [result.orderId]
             setPickupResult(previous => ({ count: ids.length, ids: new Set([...(previous?.ids ?? []), ...ids]) }))
+            const cards = [...(listRoot.current?.querySelectorAll('[data-pickup-id]') ?? [])]
+            const index = cards.findIndex(card => card.dataset.pickupId === recordId(pickup))
+            const adjacent = index < 0 ? null : cards[index + 1] ?? cards[index - 1] ?? (pickupFilter !== 'awaiting' ? cards[index] : null)
+            const focusTarget = adjacent ?? listRoot.current?.querySelector('[aria-pressed="true"]')
+            focusTarget?.focus({ preventScroll: true })
             resource.reload()
           }} /></div>}
       </div>
     }}</List><Pager resource={orders} />
-  </>
+  </div>
 }
 
 function Expenses({ path, trip, admin, reload }) {
@@ -690,15 +718,31 @@ function Receipt({ path }) {
   </div>
 }
 
+function PendingPayments() {
+  const orders = useList('/admin/pending-payments')
+  return <Panel title="Orders awaiting payment">
+    <List resource={orders} empty="No orders are awaiting payment.">{order => <>
+      <div><strong>Order #{recordId(order).slice(-6).toUpperCase()}</strong>
+        <small>Placed {dateTime(order.createdAt)}</small>
+        {order.expiresAt && <small>Reservation ends {dateTime(order.expiresAt)}</small>}</div>
+      <strong>{money(order.gatewayPaise)} due</strong>
+    </>}</List><Pager resource={orders} />
+  </Panel>
+}
+
 function Disputes() {
-  const cases = useList('/admin/disputes')
+  const [query, setQuery] = useSearchParams()
+  const stage = query.get('stage') === 'open' ? 'open' : ''
+  const cases = useList('/admin/disputes' + (stage ? '?stage=open' : ''))
   const [selected, setSelected] = useState(null)
   return <div className="ops-grid">
     <Panel title="Delivery fee disputes">
+      <div className="queue-filter"><FormDropdown label="Dispute status" value={stage} placeholder="All disputes" options={ [['open', 'Open and in review']] }
+        onChange={next => { setSelected(null); cases.setPage(1); setQuery(next ? { stage: next } : {}) }} /></div>
       <BulkListAction title="Start review for all open cases" listPath="/admin/disputes" disabled={!cases.data?.total}
         eligible={item => item.status === 'OPEN'} apply={(api, id) => api(`/admin/disputes/${id}`, { method: 'PATCH', body: { status: 'IN_REVIEW' } })}
         confirm="Move every open dispute to In review?" done={cases.reload} />
-      <List resource={cases} empty="No disputes yet.">{item => <>
+      <List resource={cases} empty={stage ? 'No open disputes.' : 'No disputes yet.'}>{item => <>
         <div><strong>Case {recordId(item).slice(-8)}</strong><small>{label(item.status)} · {dateTime(item.createdAt)}</small></div>
         <button className="button button-outline" aria-pressed={selected === recordId(item)} onClick={() => setSelected(recordId(item))}>View case</button>
       </>}</List>
@@ -761,10 +805,7 @@ function Exceptions() {
 
 function ExceptionList({ kind }) {
   const queue = useList(`/admin/exceptions?kind=${kind}`)
-  const { data, page, setPage } = queue
-  useEffect(() => {
-    if (data && (page - 1) * data.limit >= data.total && page > 1) setPage(Math.max(1, Math.ceil(data.total / data.limit)))
-  }, [data, page, setPage])
+  const { data } = queue
 
   return <>
     {queue.error && <button className="button button-outline" onClick={queue.reload}>Try again</button>}
@@ -901,6 +942,7 @@ export function Operations() {
     {section === 'batches' && <Batches admin={admin} />}
     {section === 'trips' && <Trips admin={admin} />}
     {section === 'exceptions' && <Exceptions />}
+    {section === 'payments' && <PendingPayments />}
     {section === 'disputes' && <Disputes />}
     {section === 'settings' && <DeliverySettings />}
     {section === 'audit' && <AuditLog />}

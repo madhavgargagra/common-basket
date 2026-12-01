@@ -185,7 +185,10 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
     res.status(201).json(await Dispute.create({ ...input, customerId: req.user.id }))
   })
   router.get('/disputes/my', ...customer, async (req, res) => res.json(await list(Dispute, req.query, { customerId: req.user.id })))
-  router.get('/admin/disputes', ...admin, async (req, res) => res.json(await list(Dispute, req.query)))
+  router.get('/admin/disputes', ...admin, async (req, res) => {
+    const { stage } = z.object({ stage: z.literal('open').optional() }).parse(req.query)
+    res.json(await list(Dispute, req.query, stage ? { status: { $in: ['OPEN', 'IN_REVIEW'] } } : {}))
+  })
   router.get('/admin/disputes/:id', ...admin, async (req, res) => {
     const dispute = await findRecord(Dispute, req.params.id).populate('settlementId')
     const receipts = await Expense.find({ tripId: dispute.settlementId.tripId })

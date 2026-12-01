@@ -111,6 +111,9 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       } })
     }
     if (req.user.role === 'WAREHOUSE_MANAGER') order.address = undefined
+    if (req.user.role === 'CUSTOMER' && order.paymentStatus === 'PENDING') {
+      return res.json({ ...order.toObject(), serverNow: new Date() })
+    }
     res.json(order)
   })
   router.post('/orders/:id/reorder', ...customer, async (req, res) => {
@@ -190,6 +193,8 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
   })
   router.get('/batches', ...operations, async (req, res) => {
     const scope = req.user.role === 'ADMIN' ? {} : { warehouseId: req.user.warehouseId }
+    const { status } = z.object({ status: z.enum(Batch.schema.path('status').enumValues).optional() }).parse(req.query)
+    if (status) scope.status = status
     res.json(await list(Batch, req.query, scope))
   })
   router.get('/batches/:id', ...operations, async (req, res) => {
