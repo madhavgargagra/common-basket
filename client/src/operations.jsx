@@ -17,7 +17,7 @@ const field = (name, title, props = {}) => ({ name, title, props })
 const number = (name, title, props) => field(name, title, { type: 'number', ...props })
 const select = (name, title, values, props) => ({ name, title, options: values, props })
 
-function Action({ title, path, method = 'POST', fields = [], payload = value => value, done, confirm, confirmLabel, keepValues = false, changedOnly = false }) {
+function Action({ title, path, method = 'POST', fields = [], payload = value => value, run, done, confirm, confirmLabel, keepValues = false, changedOnly = false, disabled = false }) {
   const { api } = useSession()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
@@ -46,7 +46,7 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
           return
         }
       }
-      const result = await api(path, { method, body })
+      const result = run ? await run(api, body) : await api(path, { method, body })
       const message = done?.(result)
       if (!keepValues) form.reset()
       for (const input of fields) {
@@ -66,13 +66,45 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
     <div className="ops-confirm">
       {confirming && <p role="status" className="notice">{confirm}</p>}
       <div className="ops-inline-actions">
-        <button type="submit" className="button button-dark" disabled={busy || !ready}>{busy ? 'Saving…' : confirming ? (confirmLabel ?? `Confirm ${title.toLowerCase()}`) : title}</button>
+        <button type="submit" className="button button-dark" disabled={busy || !ready || disabled}>{busy ? 'Saving…' : confirming ? (confirmLabel ?? `Confirm ${title.toLowerCase()}`) : title}</button>
         {confirming && <button type="button" className="button button-outline" onClick={() => setConfirming(false)}>Cancel</button>}
       </div>
     </div>
     {feedback && <p className={feedback.error ? 'error' : 'muted'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>
 }
+
+function BulkListAction({ title, listPath, nested, eligible, apply, done, confirm, fields, disabled }) {
+  return <Action title={title} fields={fields} disabled={disabled} confirm={confirm} confirmLabel="Apply to all" run={async (api, body) => {
+    const ids = new Set()
+    let page = 1
+    let result
+    // Gather IDs before updates can move records between pages.
+    do {
+      const separator = listPath.includes('?') ? '&' : '?'
+      const data = await api(`${listPath}${separator}page=${page}&limit=100`)
+      result = nested ? data[nested] : data
+      for (const item of result.items) if (eligible(item)) ids.add(recordId(item))
+    } while (page++ * result.limit < result.total)
+
+    let updated = 0
+    let failure
+    for (const id of ids) {
+      try {
+        if (await apply(api, id, body) !== false) updated++
+      } catch (error) {
+        failure ??= error
+      }
+    }
+    return { updated, total: ids.size, failure }
+  }} done={({ updated, total, failure }) => {
+    done()
+    if (failure) return `Updated ${updated} of ${total}. ${failure.message}`
+    return updated ? `Updated ${updated} ${updated === 1 ? 'record' : 'records'}.` : 'No eligible records to update.'
+  }} />
+}
+
+const confirmStockReturn = (api, id) => api(`/orders/${id}/receive-return`, { method: 'POST' })
 
 function EditRecord({ title, path, item, summary, fields, payload, done, children, allowVisibility = true }) {
   return <details className="ops-edit">
@@ -280,6 +312,15 @@ function Batches({ admin }) {
   const batchId = query.get('batch')
   const selected = /^[a-f0-9]{24}$/i.test(batchId ?? '') ? batchId : null
   return <div className="ops-grid"><Panel title="Batch queue">
+    <BulkListAction title="Start all locked batches" listPath="/batches" disabled={!batches.data?.total}
+      eligible={batch => batch.status === 'LOCKED'} apply={(api, id) => api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'PREPARING' } })}
+      confirm="Start preparation for every locked batch in this queue?" done={batches.reload} />
+    <BulkListAction title="Mark all packed batches ready" listPath="/batches" disabled={!batches.data?.total}
+      eligible={batch => batch.status === 'PREPARING'} apply={async (api, id) => {
+        const { picking } = await api(`/batches/${id}`)
+        if (!picking || picking.packed !== picking.total) return false
+        return api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'READY_FOR_TRIP', requirePacked: true } })
+      }} confirm="Mark every fully packed batch in this queue ready for a trip?" done={batches.reload} />
     <List resource={batches}>{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong><small>{label(batch.status)} · {dateTime(batch.createdAt)}</small></div>
       <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ batch: recordId(batch) })}>View batch</button></>}</List>
     <Pager resource={batches} />
@@ -312,6 +353,17 @@ function BatchDetail({ id, admin, reloadList }) {
       {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={reload} />}
       {batch.status === 'PREPARING' && <Action title="Mark ready for trip" path={path + '/prepare'} payload={() => ({ status: 'READY_FOR_TRIP' })} done={reload} />}
       {picking && <div className="notice" role="status">{picking.packed} of {picking.total} product lines packed · {picking.total - picking.packed} remaining</div>}
+      {picking?.total > 0 && <div className="ops-inline-actions">
+        <Action title="Mark all items packed" path={path + '/picking/all'} method="PATCH" payload={() => ({ packed: true })}
+          confirm="Confirm that all available items in this batch are packed?" confirmLabel="Mark all packed"
+          disabled={picking.packed === picking.total} done={({ updated }) => { reload(); return `${updated} product lines marked packed.` }} />
+        <Action title="Undo all packed marks" path={path + '/picking/all'} method="PATCH" payload={() => ({ packed: false })}
+          confirm="Clear every packed mark for this batch?" confirmLabel="Undo all packed marks"
+          disabled={!picking.packed} done={({ updated }) => { reload(); return `${updated} packed marks cleared.` }} />
+      </div>}
+      {detail.data.pendingReturns > 0 && <BulkListAction title="Confirm all stock returns in this batch" listPath={path} nested="orders"
+        eligible={order => order.returnStockPending} apply={confirmStockReturn} done={reload}
+        confirm="Confirm that all pending items in this batch are physically back at the warehouse?" />}
       <h3>Orders</h3>
       <List resource={orders}>{order => <PickingOrder order={order} path={path} preparing={batch.status === 'PREPARING'} reload={reload} />}</List><Pager resource={orders} />
     </>}
@@ -500,6 +552,14 @@ function Expenses({ path, trip, admin, reload }) {
   const canSettle = admin && trip.status === 'COMPLETED' && trip.dispatchedAt && !trip.settledAt
   return <section className="ops-expenses">
     <h3>Trip expenses</h3>
+    {admin && !trip.settledAt && expenses.data?.total > 0 && <div className="ops-inline-actions">
+      {['APPROVED', 'REJECTED'].map(status => <BulkListAction key={status}
+        title={status === 'APPROVED' ? 'Approve all pending expenses' : 'Reject all pending expenses'}
+        listPath={path + '/expenses'} eligible={expense => expense.status === 'PENDING'}
+        apply={(api, id) => api(`${path}/expenses/${id}/approve`, { method: 'POST', body: { status } })}
+        confirm={status === 'APPROVED' ? 'Approve every pending expense for this trip?' : 'Reject every pending expense for this trip?'}
+        done={expenses.reload} />)}
+    </div>}
     {!admin && trip.dispatchedAt && !trip.settledAt && <Action key={submissionKey} title="Upload receipt" path={path + '/expenses'} fields={[
       field('description', 'Expense description'), number('amount', 'Amount in ₹', { min: '.01', step: '.01' }),
       field('receipt', 'Receipt (JPG or PNG, up to 3 MB)', { type: 'file', accept: 'image/jpeg,image/png' })
@@ -546,6 +606,9 @@ function Disputes() {
   const [selected, setSelected] = useState(null)
   return <div className="ops-grid">
     <Panel title="Delivery fee disputes">
+      <BulkListAction title="Start review for all open cases" listPath="/admin/disputes" disabled={!cases.data?.total}
+        eligible={item => item.status === 'OPEN'} apply={(api, id) => api(`/admin/disputes/${id}`, { method: 'PATCH', body: { status: 'IN_REVIEW' } })}
+        confirm="Move every open dispute to In review?" done={cases.reload} />
       <List resource={cases} empty="No disputes yet.">{item => <>
         <div><strong>Case {recordId(item).slice(-8)}</strong><small>{label(item.status)} · {dateTime(item.createdAt)}</small></div>
         <button className="button button-outline" aria-pressed={selected === recordId(item)} onClick={() => setSelected(recordId(item))}>View case</button>
@@ -616,6 +679,13 @@ function ExceptionList({ kind }) {
 
   return <>
     {queue.error && <button className="button button-outline" onClick={queue.reload}>Try again</button>}
+    {kind === 'returns' && <BulkListAction title="Confirm all stock returns" listPath="/admin/exceptions?kind=returns"
+      disabled={!data?.total} eligible={() => true} apply={confirmStockReturn} done={queue.reload}
+      confirm="Confirm that all items in Pending returns are physically back at their warehouses?" />}
+    {kind === 'pickup' && data?.total > 0 && <BulkListAction title="Update all pickup points" listPath="/admin/exceptions?kind=pickup"
+      eligible={() => true} fields={[select('status', 'Accessibility', choices(['ACCESSIBLE', 'INACCESSIBLE', 'PENDING_VERIFICATION']))]}
+      apply={(api, id, body) => api(`/admin/pickup-points/${id}/accessibility`, { method: 'PATCH', body })}
+      done={queue.reload} confirm="Apply this accessibility status to every point in the verification queue?" />}
     <List resource={queue} empty={{ held: 'No held batches.', pickup: 'All active pickup points have a current accessibility check.', returns: 'No stock returns pending.' }[kind]}>{item => {
       const id = recordId(item)
       if (kind === 'held') return <>

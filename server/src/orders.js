@@ -210,7 +210,8 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       { $match: { batchId: batch._id, paymentStatus: 'PAID' } },
       { $group: { _id: null, gatewayPaise: { $sum: '$gatewayPaise' }, walletPaise: { $sum: '$walletPaise' } } }
     ])
-    res.json({ batch, orders, payments: { gatewayPaise: payments?.gatewayPaise ?? 0, walletPaise: payments?.walletPaise ?? 0 },
+    const pendingReturns = await Order.countDocuments({ batchId: batch.id, returnStockPending: true })
+    res.json({ batch, orders, pendingReturns, payments: { gatewayPaise: payments?.gatewayPaise ?? 0, walletPaise: payments?.walletPaise ?? 0 },
       ...(batch.status === 'PREPARING' && { picking: { total: picking?.total ?? 0, packed: picking?.packed ?? 0 } }) })
   })
   router.post('/batches/:id/trigger', auth, allow('ADMIN'), async (req, res) => {
@@ -240,6 +241,10 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       await notification.save()
     }
     res.json(notification)
+  })
+  router.post('/notifications/read-all', auth, async (req, res) => {
+    const result = await Notification.updateMany({ userId: req.user.id, readAt: null }, { readAt: new Date() })
+    res.json({ updated: result.modifiedCount })
   })
   return router
 }

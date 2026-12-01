@@ -305,8 +305,14 @@ test('password authentication and order lifecycle through trip settlement', { ti
       assert.deepEqual((await call(batchPath, 200, { token: managerToken })).data.picking, { total: 2, packed: 1 })
       await patch(batchPath + '/picking', 200, { ...mark, packed: false }, managerToken)
       assert.deepEqual((await call(batchPath, 200, { token: managerToken })).data.picking, { total: 2, packed: 0 })
+      await post(batchPath + '/prepare', 409, { status: 'READY_FOR_TRIP', requirePacked: true }, managerToken)
+      await patch(batchPath + '/picking/all', 403, { packed: true }, driverToken)
+      assert.deepEqual((await patch(batchPath + '/picking/all', 200, { packed: true }, managerToken)).data, { updated: 2 })
+      assert.deepEqual((await patch(batchPath + '/picking/all', 200, { packed: true }, managerToken)).data, { updated: 0 })
+      assert.deepEqual((await patch(batchPath + '/picking/all', 200, { packed: false }, managerToken)).data, { updated: 2 })
+      await patch(batchPath + '/picking/all', 200, { packed: true }, managerToken)
     }
-    await post('/batches/' + batchId + '/prepare', 200, { status: 'READY_FOR_TRIP' }, managerToken)
+    await post('/batches/' + batchId + '/prepare', 200, { status: 'READY_FOR_TRIP', requirePacked: batchId === open._id }, managerToken)
   }
   for (const pickup of [point, nextPoint]) {
     await patch('/admin/pickup-points/' + pickup._id + '/accessibility', 200, { status: 'ACCESSIBLE' }, admin)
@@ -428,6 +434,10 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal(updatedSettlement.dispute.handledBy, undefined)
   const alerts = (await call('/notifications?unread=true', 200, { token: customer })).data.items
   assert(alerts.some(item => item.type === 'DISPUTE_RESOLVED'))
+  const beforeRead = (await call('/notifications?unread=true', 200, { token: customer })).data.total
+  assert.equal((await post('/notifications/read-all', 200, undefined, customer)).data.updated, beforeRead)
+  assert.equal((await call('/notifications?unread=true', 200, { token: customer })).data.total, 0)
+  assert((await call('/notifications?unread=true', 200, { token: driverToken })).data.total > 0)
 
   await patch('/admin/pickup-points/' + blockedPoint._id + '/accessibility', 200, { status: 'ACCESSIBLE' }, admin)
   const retryTrip = (await post('/trips/plan', 201, {

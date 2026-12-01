@@ -68,9 +68,13 @@ export function realtime(config) {
     },
     startStreams() {
       const writes = { operationType: { $in: ['insert', 'update', 'replace'] } }
-      watch(Notification, { operationType: 'insert' }, notice => publish('user:' + notice.userId, 'notification:new',
-        { id: notice.id ?? notice._id, type: notice.type, batchId: notice.batchId, tripId: notice.tripId, createdAt: notice.createdAt },
-        user => user.id === String(notice.userId)))
+      watch(Notification, writes, (notice, change) => {
+        const room = 'user:' + notice.userId
+        if (change.operationType !== 'insert') return invalidate(room, 'notifications')
+        return publish(room, 'notification:new',
+          { id: notice.id ?? notice._id, type: notice.type, batchId: notice.batchId, tripId: notice.tripId, createdAt: notice.createdAt },
+          user => user.id === String(notice.userId))
+      })
       watch(Order, writes, (order, change) => {
         const fields = change.updateDescription?.updatedFields ?? {}
         if (change.operationType === 'update' &&

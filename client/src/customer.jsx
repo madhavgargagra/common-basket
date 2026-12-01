@@ -514,7 +514,8 @@ export function Notifications() {
     setPending(id)
     setError('')
     try {
-      await api(`/notifications/${id}/read`, { method: 'PATCH' })
+      if (id === 'all') await api('/notifications/read-all', { method: 'POST' })
+      else await api(`/notifications/${id}/read`, { method: 'PATCH' })
       reload()
     } catch (failure) { setError(failure.message) }
     finally { setPending(null) }
@@ -528,6 +529,8 @@ export function Notifications() {
           className="button button-outline" aria-pressed={unread === value}
           onClick={() => { if (unread !== value) { setUnread(value); setPage(1); setError('') } }}>{title}</button>)}
       </div>
+      {data?.total > 0 && <button type="button" className="button button-outline" disabled={Boolean(pending)}
+        onClick={() => markRead('all')}>{pending === 'all' ? 'Saving…' : 'Mark all as read'}</button>}
       <Feedback resource={notifications} loading="Loading notifications…" />
       {error && <p className="error" role="alert">{error}</p>}
       {data?.items.length === 0 && <p className="muted">{unread ? 'You’re caught up.' : 'No notifications yet.'}</p>}

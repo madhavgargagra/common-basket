@@ -127,13 +127,21 @@ export function fulfilmentRoutes(config) {
   })
 
   router.post('/batches/:id/prepare', ...operations, async (req, res) => {
-    const { status } = z.strictObject({ status: z.enum(['PREPARING', 'READY_FOR_TRIP']) }).parse(req.body)
+    const { status, requirePacked } = z.strictObject({
+      status: z.enum(['PREPARING', 'READY_FOR_TRIP']), requirePacked: z.boolean().optional()
+    }).parse(req.body)
     const batch = await transaction(async session => {
       const scope = req.user.role === 'ADMIN' ? {} : { warehouseId: req.user.warehouseId }
       const batch = await findRecord(Batch, req.params.id, scope).session(session)
       if (batch.status === status) return batch
       const previous = status === 'PREPARING' ? 'LOCKED' : 'PREPARING'
       if (batch.status !== previous) throw new HttpError(409, 'The batch cannot move to that state.')
+      if (status === 'READY_FOR_TRIP' && requirePacked) {
+        const orders = await Order.find({ ...activeOrders, batchId: batch.id, fulfilmentStatus: 'PREPARING' }).session(session)
+        if (orders.some(order => order.items.some(item => item.quantity > (item.unavailableQuantity ?? 0) && !item.packed))) {
+          throw new HttpError(409, 'Pack all available items before using the bulk ready action.')
+        }
+      }
       batch.status = status
       await batch.save({ session })
       await Order.updateMany({ ...activeOrders, batchId: batch.id }, {
@@ -197,6 +205,28 @@ export function fulfilmentRoutes(config) {
       return item.packed
     })
     res.json({ packed })
+  })
+
+  router.patch('/batches/:id/picking/all', ...operations, async (req, res) => {
+    const { packed } = z.strictObject({ packed: z.boolean() }).parse(req.body)
+    const updated = await transaction(async session => {
+      const scope = req.user.role === 'ADMIN' ? {} : { warehouseId: req.user.warehouseId }
+      const batch = await findRecord(Batch, req.params.id, scope).session(session)
+      if (batch.status !== 'PREPARING') throw new HttpError(409, 'The batch must be in preparation.')
+      // Share the batch write lock with preparation transitions.
+      await Batch.updateOne({ _id: batch.id }, { $inc: { __v: 1 } }, { session })
+      const orders = await Order.find({ ...activeOrders, batchId: batch.id, fulfilmentStatus: 'PREPARING' }).session(session)
+      let changed = 0
+      for (const order of orders) {
+        const items = order.items.filter(item => item.quantity > (item.unavailableQuantity ?? 0) && Boolean(item.packed) !== packed)
+        if (!items.length) continue
+        for (const item of items) item.packed = packed
+        await order.save({ session })
+        changed += items.length
+      }
+      return changed
+    })
+    res.json({ updated })
   })
 
   router.post('/orders/:id/receive-return', ...operations, async (req, res) => {
