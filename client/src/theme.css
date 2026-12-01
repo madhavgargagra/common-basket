@@ -1,10 +1,20 @@
 :root {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+
   --green: #07543D;
   --green-dark: #03452F;
   --sage: #83B77A;
   --cream: #FFF8EF;
   --orange: #D77A39;
   --yellow: #FEC468;
+
+  --text-body: .9375rem;
+  --text-title: 1.875rem;
+  --text-display: 2.25rem;
+  --text-section: 1.125rem;
+  --text-price: 1.125rem;
+  --text-metric: 1.5rem;
 
   --paper: var(--cream);
   --surface: color-mix(in srgb, var(--cream) 42%, white);
@@ -17,6 +27,27 @@
   --error-ink: color-mix(in srgb, var(--orange) 58%, var(--green-dark));
   --shadow: color-mix(in srgb, var(--green-dark) 16%, transparent);
   --shadow-strong: color-mix(in srgb, var(--green-dark) 28%, transparent);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --text-body: 1rem;
+    --text-title: 2.25rem;
+    --text-display: 2.875rem;
+    --text-section: 1.1875rem;
+    --text-price: 1.25rem;
+    --text-metric: 1.625rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --text-title: 2.625rem;
+    --text-display: 3.5rem;
+    --text-section: 1.25rem;
+    --text-price: 1.375rem;
+    --text-metric: 1.875rem;
+  }
 }
 
 .dropdown { display: grid; align-content: start; gap: .3rem; min-width: 0; }

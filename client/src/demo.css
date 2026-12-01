@@ -1,13 +1,14 @@
 @import './theme.css';
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: var(--text-body)/1.5 system-ui, sans-serif; }
 main { width: min(48rem, calc(100% - 2rem)); margin: 2rem auto; }
 form, section { margin-block: 1rem; border: 1px solid var(--line); border-top: .25rem solid var(--sage); border-radius: .75rem; background: var(--surface); padding: 1rem; }
-h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+h1 { font-size: var(--text-title); line-height: 1.15; }
+h2 { margin: 0 0 .75rem; font-size: var(--text-section); line-height: 1.25; }
 label { display: block; margin-bottom: .75rem; font-weight: 600; }
 input, textarea, button { font: inherit; }
-input, textarea { display: block; width: 100%; padding: .45rem; color: var(--ink); background: var(--surface); border: 1px solid var(--input-line); border-radius: .35rem; }
+input, textarea { display: block; width: 100%; padding: .45rem; color: var(--ink); background: var(--surface); border: 1px solid var(--input-line); border-radius: .35rem; font-size: 1rem; }
 button { padding: .45rem .8rem; color: var(--cream); background: var(--green); border: 0; border-radius: .35rem; cursor: pointer; }
 button:where(:hover:not(:disabled)) { background: var(--green-dark); }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
