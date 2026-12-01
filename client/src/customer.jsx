@@ -147,10 +147,15 @@ export function Shop() {
   const products = useResource(servable ? '/products?' + query : null)
   const batch = useResource(servable ? '/batches/current' : null)
 
-  return <div className="page inner-page">
-    <div className="page-heading"><div><h1>Shop essentials</h1><p className="muted">{pickup.data?.pickupPoint?.name || 'Find stock at your local pickup point.'}</p></div>
-      {hasAddress && <Link className="button button-outline" to="/address">Change pickup address</Link>}</div>
+  return <div className="page inner-page shop-page">
+    <div className="page-heading"><div><h1>Shop essentials</h1>{!servable && <p className="muted">Find stock at your local pickup point.</p>}</div></div>
+    {servable && <div className="shop-pickup">
+      <span className="icon-tile"><span className="pin" aria-hidden="true" /></span>
+      <div><span className="muted">Pickup point</span><strong>{pickup.data.pickupPoint.name}</strong></div>
+      <Link to="/address" aria-label="Change pickup address">Change</Link>
+    </div>}
     <Feedback resource={pickup} loading="Checking your pickup point…" />
+    {pickup.error && <Link to="/address">Change pickup address</Link>}
     {!hasAddress || (pickup.data && !servable) ? <div className="panel empty">
       <span className="icon-tile"><span className="pin" aria-hidden="true" /></span>
       <h2>{hasAddress ? 'This pincode isn’t served' : 'Find your neighborhood pickup'}</h2>
@@ -304,10 +309,14 @@ export function Cart() {
     {reorder && entries.length > 0 && <p className="notice" role="status">Reorder items copied at current prices.{reorder.skipped.length > 0 && <> Could not add {reorder.skipped.join(', ')}.</>}</p>}
     {pending && <div className="notice banner"><span>You already have an unpaid reservation.</span><Link to={'/orders/' + pending._id}>Open reservation</Link></div>}
     {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
-      : <div className="two-column"><ul className="panel item-list">
-        {basket.map(entry => <li key={entry.id}><div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span>
-          {stock.data && entry.quantity > entry.available && <span className="error">{entry.available ? `Only ${entry.available} available` : 'Out of stock'}</span>}</div>
-          <Quantity product={entry} quantity={entry.quantity} change={change} /><strong>{money(entry.pricePaise * entry.quantity)}</strong></li>)}
+      : <div className="two-column"><ul className="panel item-list basket-list">
+        {basket.map(entry => <li key={entry.id}>
+          <div className="basket-item"><div className="basket-thumbnail" aria-hidden="true"><ProductImage product={entry} key={entry.imageUrl} lazy /></div>
+            <div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span>
+              {stock.data && entry.quantity > entry.available && <span className="error">{entry.available ? `Only ${entry.available} available` : 'Out of stock'}</span>}</div>
+          </div>
+          <div className="basket-item-controls"><Quantity product={entry} quantity={entry.quantity} change={change} /><strong>{money(entry.pricePaise * entry.quantity)}</strong></div>
+        </li>)}
       </ul><aside className="panel summary">
         <h2>Basket summary</h2>
         <dl><div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
@@ -636,21 +645,22 @@ export function OrderDetail() {
     <div className="page-heading"><div><h1>Order #{orderId.slice(-6).toUpperCase()}</h1>{order && <p className="muted">{dateTime(order.createdAt)}</p>}</div>
       {order && <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>}</div>
     <Feedback resource={detail} loading="Loading order details…" />
+    {order?.paymentStatus === 'PENDING' && <a className="button button-dark order-payment-link" href="#order-payment">Review payment</a>}
     {order && <div className="two-column">
       <div className="stack">
-        <article className="panel"><h2>Pickup</h2>
+        <article className="panel order-pickup"><h2>Pickup</h2>
           <p><strong>{order.pickupPoint?.name ?? 'Assigned pickup point'}</strong>{order.pickupPoint?.address && <><br />{order.pickupPoint.address}</>}</p>
-          <p className="muted">{label(order.fulfilmentStatus)}</p>
+          <p className={`status-pill ${['AT_PICKUP_POINT', 'COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus) ? 'status-paid' : ''}`}>{label(order.fulfilmentStatus)}</p>
           {order.isHeld && <p className="notice">Your pickup is on hold. Check again for updates.</p>}
           {order.pickup?.plannedAt && <p>Planned pickup {dateTime(order.pickup.plannedAt)}</p>}
-          {order.pickupCode && <div className="notice"><strong>Pickup code</strong> <code>{order.pickupCode}</code>
-            <div>Orders in the same batch with this code can be collected together.</div>
+          {order.pickupCode && <div className="order-pickup-code"><strong>Pickup code</strong><code>{order.pickupCode}</code>
+            <p>Show this code at pickup. Orders with the same code can be collected together.</p>
           </div>}
         </article>
         <ul className="panel item-list">{order.items.map(item => <li key={item.productId}><div><strong>{item.name}</strong><span className="muted">Quantity {item.quantity}</span></div><strong>{money(item.pricePaise * item.quantity)}</strong></li>)}</ul>
         {order.paymentStatus !== 'PENDING' && order.items.length > 0 && <Reorder key={orderId} orderId={orderId} />}
       </div>
-      <aside className="panel summary"><h2>Payment summary</h2>
+      <aside className="panel summary" id="order-payment" tabIndex={-1}><h2>Payment summary</h2>
         <dl><div><dt>Items subtotal</dt><dd>{money(order.subtotalPaise)}</dd></div>
           <div><dt>Delivery fee</dt><dd>{money(order.deliveryFeePaise)}</dd></div>
           <div><dt>Wallet credit applied</dt><dd>{money(order.walletPaise)}</dd></div>

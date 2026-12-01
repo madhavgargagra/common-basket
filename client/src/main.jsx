@@ -12,6 +12,25 @@ function Brand() {
   return <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true"><span /></span>Common Basket<span className="brand-period">.</span></Link>
 }
 
+const navIcons = {
+  shop: 'M4 8h16l-1 13H5L4 8Zm4 1V7a4 4 0 0 1 8 0v2',
+  orders: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6',
+  wallet: 'M19 8V5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14v-4m0-9H5a2 2 0 0 1-2-2m13 5h5v6h-5a3 3 0 0 1 0-6Zm0 3h.01',
+  trips: 'M3 5h12v13H3V5Zm12 5h3l3 4v4h-6M6 18a2 2 0 1 0 4 0m6 0a2 2 0 1 0 4 0',
+  operations: 'M4 4h6v6H4zm10 0h6v6h-6zm0 10h6v6h-6zM4 14h6v6H4z',
+  alerts: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
+  account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-12 14v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2'
+}
+
+function NavigationLink({ to, icon, children }) {
+  return <NavLink to={to}>
+    <svg className="nav-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+      <path d={navIcons[icon]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+    <span>{children}</span>
+  </NavLink>
+}
+
 function Shell() {
   const { session } = useSession()
   const scope = session?.user.role === 'CUSTOMER' ? session.user.id + ':' + (session.user.pickupPointId ?? '') : ''
@@ -25,6 +44,7 @@ function Layout() {
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
   const customer = session?.user.role === 'CUSTOMER'
+  const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
   const showBasket = customer && count > 0 && /^\/shop(?:\/|$)/.test(location.pathname)
 
@@ -36,15 +56,17 @@ function Layout() {
 
   return <>
     <a className="skip" href="#main-content">Skip to content</a>
-    <header className="site-header">
+    <header className={session ? 'site-header signed-in-header' : 'site-header'}>
       <div className="header-inner">
         <Brand />
         <nav aria-label="Main navigation" className="main-nav">
-          {(!session || customer) && <NavLink to="/shop">Shop</NavLink>}
-          {customer ? <NavLink to="/orders">My orders</NavLink> : session ? <NavLink to="/operations">Operations</NavLink> : <Link to="/#how-it-works">How it works</Link>}
-          {customer && <NavLink to="/wallet">Wallet</NavLink>}
-          {session && <NavLink to="/notifications">Notifications</NavLink>}
-          {session && <NavLink to="/account">Account</NavLink>}
+          {(!session || customer) && <NavigationLink to="/shop" icon="shop">Shop</NavigationLink>}
+          {customer ? <NavigationLink to="/orders" icon="orders">Orders</NavigationLink> : session
+            ? <NavigationLink to="/operations" icon={driver ? 'trips' : 'operations'}>{driver ? 'Trips' : 'Operations'}</NavigationLink>
+            : <Link to="/#how-it-works">How it works</Link>}
+          {customer && <NavigationLink to="/wallet" icon="wallet">Wallet</NavigationLink>}
+          {session && <NavigationLink to="/notifications" icon="alerts">Alerts</NavigationLink>}
+          {session && <NavigationLink to="/account" icon="account">Account</NavigationLink>}
         </nav>
         <div className="header-actions">
           {customer && <Link className="location-link" to="/address"><span className="pin" aria-hidden="true" />{session.user.address?.pincode || 'Set pickup'}</Link>}
@@ -57,7 +79,7 @@ function Layout() {
             } catch (error) { setSignOutError(error.message) }
             finally { setSigningOut(false) }
           }}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : <Link to="/sign-in" className="sign-in-link">Sign in</Link>}
-          {(!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" />Basket <span className="count">{count}</span></Link>}
+          {(!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
         </div>
       </div>
     </header>

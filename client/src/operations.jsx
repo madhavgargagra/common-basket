@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react'
-import { Link, NavLink, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
+import React, { useEffect, useRef, useState } from 'react'
+import { Link, NavLink, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { dateTime, label, money } from './api'
 import { useResource, useSession } from './session'
-import { FormDropdown } from './dropdown'
+import { Dropdown, FormDropdown } from './dropdown'
 
 const sections = {
   ADMIN: [['overview', 'Overview'], ['catalogue', 'Catalogue'], ['network', 'Warehouses & staff'], ['stock', 'Stock'], ['batches', 'Batches'], ['trips', 'Trips'], ['exceptions', 'Exceptions'], ['disputes', 'Disputes'], ['settings', 'Delivery settings'], ['audit', 'Audit log']],
@@ -18,7 +18,7 @@ const field = (name, title, props = {}) => ({ name, title, props })
 const number = (name, title, props) => field(name, title, { type: 'number', ...props })
 const select = (name, title, values, props) => ({ name, title, options: values, props })
 
-function Action({ title, path, method = 'POST', fields = [], payload = value => value, run, done, confirm, confirmLabel, keepValues = false, changedOnly = false, disabled = false }) {
+function Action({ title, path, method = 'POST', fields = [], payload = value => value, run, done, confirm, confirmLabel, keepValues = false, changedOnly = false, disabled = false, secondary = false }) {
   const { api } = useSession()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
@@ -74,7 +74,7 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
     <div className="ops-confirm">
       {confirming && <p role="status" className="notice">{confirm}</p>}
       <div className="ops-inline-actions">
-        <button type="submit" className="button button-dark" disabled={busy || !ready || disabled}>{busy ? 'Saving…' : confirming ? (confirmLabel ?? `Confirm ${title.toLowerCase()}`) : title}</button>
+        <button type="submit" className={`button ${secondary && !confirming ? 'button-outline' : 'button-dark'}`} disabled={busy || !ready || disabled}>{busy ? 'Saving…' : confirming ? (confirmLabel ?? `Confirm ${title.toLowerCase()}`) : title}</button>
         {confirming && <button type="button" className="button button-outline" onClick={() => setConfirming(false)}>Cancel</button>}
       </div>
     </div>
@@ -403,20 +403,32 @@ function PickingOrder({ order, path, preparing, reload }) {
   </details>
 }
 
+const activeTrip = status => ['DISPATCHED', 'IN_PROGRESS'].includes(status)
+const activeStop = status => ['ARRIVED', 'WAITING'].includes(status)
+
 function Trips({ admin }) {
   const trips = useList('/trips')
   const [query, setQuery] = useSearchParams()
   const tripId = query.get('trip')
   const selected = /^[a-f0-9]{24}$/i.test(tripId ?? '') ? tripId : null
   const selectTrip = id => setQuery({ trip: id })
+  const tripQueue = !admin && trips.data ? { ...trips, data: { ...trips.data,
+    items: [...trips.data.items].sort((left, right) => Number(activeTrip(right.status)) - Number(activeTrip(left.status)))
+  }} : trips
   return <>
     {admin && <TripPlanner onPlan={trip => { selectTrip(recordId(trip)); trips.reload() }} />}
-    <div className="ops-grid">
-      <Panel title={admin ? 'Trip queue' : 'Assigned trips'}>
-        <List resource={trips}>{trip => <><div><strong>Trip {recordId(trip).slice(-8)}</strong><small>{label(trip.status)}{trip.stops[0]?.plannedAt && ` · ${dateTime(trip.stops[0].plannedAt)}`}</small></div>
-          <button className="button button-outline" aria-pressed={selected === recordId(trip)} onClick={() => selectTrip(recordId(trip))}>View trip</button></>}</List>
+    <div className={`ops-grid ${!admin && selected ? 'driver-trip-selected' : ''}`}>
+      <section className="panel ops-panel trip-queue"><h2>{admin ? 'Trip queue' : 'Assigned trips'}</h2>
+        <List resource={tripQueue} empty={admin ? 'No trips planned yet.' : 'No trips assigned yet.'}>{trip => {
+          const firstStop = trip.stops[0]
+          return <><div><strong>{!admin && firstStop?.name ? firstStop.name : `Trip ${recordId(trip).slice(-8)}`}</strong>
+            <small>{!admin && firstStop?.name && <>Trip {recordId(trip).slice(-8)} · </>}{trip.settledAt ? 'Settled' : label(trip.status)}</small>
+            {firstStop?.plannedAt && <small>{dateTime(firstStop.plannedAt)}{!admin && trip.stops.length > 1 && ` · ${trip.stops.length} stops`}</small>}</div>
+          <button className={`button ${!admin && activeTrip(trip.status) && selected !== recordId(trip) ? 'button-dark' : 'button-outline'}`}
+            aria-pressed={selected === recordId(trip)} onClick={() => selectTrip(recordId(trip))}>Open trip</button></>
+        }}</List>
         <Pager resource={trips} />
-      </Panel>
+      </section>
       {selected && <TripDetail key={selected} id={selected} admin={admin} reloadList={trips.reload} />}
     </div>
   </>
@@ -457,29 +469,42 @@ function TripDetail({ id, admin, reloadList }) {
   const path = `/trips/${id}`
   const detail = useResource(path)
   const trip = detail.data
-  const live = ['DISPATCHED', 'IN_PROGRESS'].includes(trip?.status)
-  const hasActiveStop = trip?.stops.some(stop => ['ARRIVED', 'WAITING'].includes(stop.status))
+  const live = activeTrip(trip?.status)
+  const hasActiveStop = trip?.stops.some(stop => activeStop(stop.status))
+  const nextStop = live ? trip.stops.find(stop => activeStop(stop.status)) ?? trip.stops.find(stop => stop.status === 'PLANNED') : undefined
+  const finishedStops = trip?.stops.filter(stop => ['COMPLETED', 'SKIPPED', 'EXCEPTION'].includes(stop.status)).length
+  const heading = useRef(null)
   const refreshTrip = detail.reload
   const reload = () => { detail.reload(); reloadList() }
+  useEffect(() => {
+    if (!admin) heading.current.focus()
+  }, [admin])
   useEffect(() => {
     if (!hasActiveStop) return
     const timer = setInterval(refreshTrip, 30_000)
     return () => clearInterval(timer)
   }, [hasActiveStop, refreshTrip])
-  return <Panel title={`Trip ${id.slice(-8)}`}>
+  return <section className="panel ops-panel trip-detail">
+    {!admin && <Link className="back-link" to="/operations/trips">← Assigned trips</Link>}
+    <h2 ref={heading} tabIndex={admin ? undefined : -1}>Trip {id.slice(-8)}</h2>
     {detail.loading && <p role="status">Loading trip…</p>}
     {detail.error && <p role="alert">{detail.error}</p>}
     {trip && <>
-      <p className="status-pill">{trip.settledAt ? 'Settled' : label(trip.status)}</p>
-      {trip.stops[0]?.plannedAt && <p className="muted">First stop at {dateTime(trip.stops[0].plannedAt)}</p>}
+      <div className="trip-meta"><span className={`status-pill ${live ? 'status-paid' : ''}`}>{trip.settledAt ? 'Settled' : label(trip.status)}</span>
+        {trip.stops[0]?.plannedAt && <span className="muted">First stop {dateTime(trip.stops[0].plannedAt)}</span>}</div>
       {admin && trip.status === 'PLANNING' && <Action title="Confirm trip" path={path + '/confirm'} done={reload} />}
       {admin && trip.status === 'CONFIRMED' && <Action title="Dispatch trip" path={path + '/dispatch'} confirm="Dispatch this trip and make pickup codes available to customers?" done={reload} />}
       <h3>Pickup stops</h3>
+      {!admin && trip.stops.length > 0 && <div className="trip-progress">
+        <span>{finishedStops} of {trip.stops.length} stops closed</span>
+        <progress aria-label="Stops closed" value={finishedStops} max={trip.stops.length} />
+      </div>}
       {trip.stops.length === 0 && <p className="muted">No pickup stops remaining.</p>}
-      {trip.stops.map(stop => <Stop key={recordId(stop)} stop={stop} path={`${path}/stops/${recordId(stop)}`} driver={!admin} live={live} serverNow={trip.serverNow} done={reload} />)}
+      {trip.stops.map(stop => <Stop key={recordId(stop)} stop={stop} path={`${path}/stops/${recordId(stop)}`} driver={!admin} live={live}
+        next={!admin && nextStop === stop} serverNow={trip.serverNow} done={reload} />)}
       <Expenses path={path} trip={trip} admin={admin} reload={reload} />
     </>}
-  </Panel>
+  </section>
 }
 
 function usePickupSeconds(deadline, serverNow) {
@@ -496,21 +521,26 @@ function usePickupSeconds(deadline, serverNow) {
   return seconds
 }
 
-function Stop({ stop, path, driver, live, serverNow, done }) {
-  const [open, setOpen] = useState(false)
+function Stop({ stop, path, driver, live, next, serverNow, done }) {
+  const [expanded, setExpanded] = useState(null)
+  const open = expanded ?? next
   const status = stop.status
-  const atPickup = live && ['ARRIVED', 'WAITING'].includes(status)
+  const atPickup = live && activeStop(status)
   const seconds = usePickupSeconds(open && atPickup ? stop.pickupDeadline : null, serverNow)
   const countdown = seconds === null ? '' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-  return <details className="ops-stop" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{stop.name} · {label(status)}</summary>
+  return <details className={`ops-stop ${next ? 'ops-stop-next' : ''}`} open={open} onToggle={event => {
+    if (event.currentTarget.open !== open) setExpanded(event.currentTarget.open)
+  }}>
+    <summary><span>{stop.name}</span> <small>{next && status === 'PLANNED' ? 'Next stop' : label(status)}</small></summary>
     <p className="muted">{dateTime(stop.plannedAt)}</p>
     {atPickup && countdown && <p className="notice pickup-countdown" role="timer" aria-label="Pickup window">{seconds > 0 ? `Pickup time remaining · ${countdown}` : 'Pickup window ended'}</p>}
     {driver && live && status === 'PLANNED' && <Action title="Mark arrived" path={path} method="PATCH" payload={() => ({ status: 'ARRIVED' })} done={done} />}
-    {driver && live && status === 'ARRIVED' && <Action title="Start waiting" path={path} method="PATCH" payload={() => ({ status: 'WAITING' })} done={done} />}
-    {driver && live && ['ARRIVED', 'WAITING'].includes(status) && <Action title="Complete stop" path={path} method="PATCH" payload={() => ({ status: 'COMPLETED' })} confirm="Complete this pickup stop?" done={done} />}
-    {driver && live && ['PLANNED', 'ARRIVED', 'WAITING'].includes(status) && <Action title="Report inaccessible" path={path + '/report-inaccessible'} confirm="Report this stop as inaccessible? Its remaining orders will be returned." done={done} />}
     {open && <StopOrders path={path} status={status} driver={driver} canVerify={driver && atPickup && seconds > 0} />}
+    {driver && live && <div className="stop-actions">
+      {status === 'ARRIVED' && <Action secondary title="Start waiting" path={path} method="PATCH" payload={() => ({ status: 'WAITING' })} done={done} />}
+      {atPickup && <Action secondary title="Complete stop" path={path} method="PATCH" payload={() => ({ status: 'COMPLETED' })} confirm="Complete this pickup stop?" done={done} />}
+      {(status === 'PLANNED' || atPickup) && <Action secondary title="Report inaccessible" path={path + '/report-inaccessible'} confirm="Report this stop as inaccessible? Its remaining orders will be returned." done={done} />}
+    </div>}
   </details>
 }
 
@@ -533,9 +563,9 @@ function StopOrders({ path, status, driver, canVerify }) {
         <strong>{items.length === 1 ? `Order ${recordId(items[0]).slice(-8)}` : `${items.length} orders · One pickup code`} · {label(pickupStatus)}</strong>
         {driver && <div className="pickup-contact">
           <strong>{pickup.customerName || 'Customer'}</strong>
-          <div className="muted">Customer ID <code>{pickup.customerId}</code></div>
+          <div className="muted pickup-customer-id">Customer ID <code>{pickup.customerId}</code></div>
           {!collected && pickup.customerPhone &&
-            <a href={'tel:' + pickup.customerPhone}>Call customer · {pickup.customerPhone}</a>}
+            <a className="button button-outline" href={'tel:' + pickup.customerPhone}>Call {pickup.customerPhone}</a>}
         </div>}
         {items.map(order => <p key={recordId(order)}>
           {items.length > 1 && <strong>Order {recordId(order).slice(-8)} · </strong>}
@@ -795,6 +825,7 @@ export function Operations() {
   const { session } = useSession()
   const { section } = useParams()
   const location = useLocation()
+  const navigate = useNavigate()
   if (session === undefined) return <p className="page inner-page" role="status">Loading your account…</p>
   if (!session) return <Navigate to="/sign-in" state={{ from: location.pathname + location.search }} replace />
   const role = session.user.role
@@ -802,9 +833,16 @@ export function Operations() {
   if (!menu) return <Navigate to="/shop" replace />
   if (!menu.some(([key]) => section === key)) return <Navigate to={`/operations/${menu[0][0]}`} replace />
   const admin = role === 'ADMIN'
+  const driver = role === 'DELIVERY'
+  const sectionTitle = menu.find(([key]) => section === key)[1]
   return <div className="page inner-page operations">
-    <div className="page-heading"><div><h1>Operations</h1><p className="muted">{session.user.name} · {label(role)}</p></div></div>
-    <nav className="ops-nav" aria-label="Operations">{menu.map(([key, title]) => <NavLink key={key} to={`/operations/${key}`}>{title}</NavLink>)}</nav>
+    <div className="page-heading"><div><h1>{driver ? 'Delivery trips' : sectionTitle}</h1><p className="muted">{session.user.name} · {driver ? 'Driver' : label(role)}</p></div></div>
+    {!driver && <nav className={`ops-nav ${admin ? 'ops-admin-tabs' : ''}`} aria-label="Operations">{menu.map(([key, title]) => <NavLink key={key} to={`/operations/${key}`}>{title}</NavLink>)}</nav>}
+    {admin && <nav className="ops-mobile-nav" aria-label="Operations">
+      <Dropdown label="Operations section" display={sectionTitle} groups={[{
+        options: menu, selected: section, onSelect: next => navigate(`/operations/${next}`)
+      }]} />
+    </nav>}
     {section === 'overview' && <Overview />}
     {section === 'catalogue' && <Catalogue />}
     {section === 'network' && <Network />}
