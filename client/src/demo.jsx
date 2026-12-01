@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { io } from 'socket.io-client'
+import { FormDropdown } from './dropdown'
 import './demo.css'
 
 const base = import.meta.env.VITE_API_URL ?? ''
@@ -226,9 +227,8 @@ function App() {
       })
     }}>
       <h2>Admin API</h2>
-      <label>Method <select value={method} onChange={event => setMethod(event.target.value)}>
-        <option>GET</option><option>POST</option><option>PATCH</option>
-      </select></label>
+      <FormDropdown label="Method" value={method} onChange={setMethod}
+        options={['GET', 'POST', 'PATCH'].map(value => [value, value])} />
       <label>Path <input value={path} onChange={event => setPath(event.target.value)} required /></label>
       {method !== 'GET' && <label>JSON body <textarea rows="8" value={payload} onChange={event => setPayload(event.target.value)} /></label>}
       <button disabled={busy}>Send request</button>

@@ -2,11 +2,14 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { dateTime, label, loadRazorpay, money } from './api'
 import { useResource, useSession } from './session'
+import { Dropdown } from './dropdown'
 
 const CartContext = createContext(null)
-const productSortOptions = [
+const nameSortOptions = [
   ['name-asc', 'Name A to Z'],
-  ['name-desc', 'Name Z to A'],
+  ['name-desc', 'Name Z to A']
+]
+const priceSortOptions = [
   ['price-asc', 'Price low to high'],
   ['price-desc', 'Price high to low']
 ]
@@ -101,7 +104,7 @@ export function Shop() {
   const [filters, setFilters] = useSearchParams()
   const search = filters.get('search') ?? ''
   const category = filters.get('category') ?? ''
-  const sort = productSortOptions.find(([value]) => value === filters.get('sort'))?.[0] ?? 'name-asc'
+  const [sort, sortTitle] = [...nameSortOptions, ...priceSortOptions].find(([value]) => value === filters.get('sort')) ?? nameSortOptions[0]
   const pageValue = Number(filters.get('page'))
   const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
   const [searchInput, setSearchInput] = useState(search)
@@ -137,6 +140,9 @@ export function Shop() {
   const pickup = useResource(hasAddress ? '/pickup-points/me' : null)
   const servable = Boolean(pickup.data?.pickupPoint)
   const categories = useResource(servable ? '/categories?limit=100' : null)
+  const categoryOptions = [['', 'All categories'], ...(categories.data?.items ?? []).map(item => [item._id, item.name])]
+  const categoryTitle = categoryOptions.find(([value]) => value === category)?.[1]
+  const selectSort = next => updateFilters({ sort: next })
   const query = new URLSearchParams({ page: String(page), limit: '12', sort, ...(search && { search }), ...(category && { categoryId: category }) })
   const products = useResource(servable ? '/products?' + query : null)
   const batch = useResource(servable ? '/batches/current' : null)
@@ -159,15 +165,11 @@ export function Shop() {
           <button className="button button-outline">Search</button>
           {search && <button type="button" className="text-button" onClick={() => updateFilters({ search: '' })}>Clear</button>}
         </form>
-        <div className="shop-filters">
-          <label>Category<select value={category} onChange={event => updateFilters({ category: event.target.value })}>
-            <option value="">All categories</option>
-            {categories.data?.items.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}
-          </select></label>
-          <label>Sort by<select value={sort} onChange={event => updateFilters({ sort: event.target.value })}>
-            {productSortOptions.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-          </select></label>
-        </div>
+        <Dropdown label="Sort by" display={category && categoryTitle ? sortTitle + ' · ' + categoryTitle : sortTitle} groups={[
+          { title: 'By price', options: priceSortOptions, selected: sort, onSelect: selectSort },
+          { title: 'By name', options: nameSortOptions, selected: sort, onSelect: selectSort },
+          { title: 'By category', options: categoryOptions, selected: category, onSelect: next => updateFilters({ category: next }) }
+        ]} />
       </div>
       {batch.data && <BatchProgress result={batch.data} />}
       <Feedback resource={products} loading="Loading local stock…" />

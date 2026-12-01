@@ -9,7 +9,7 @@ label { display: block; margin-bottom: .75rem; font-weight: 600; }
 input, textarea, button { font: inherit; }
 input, textarea { display: block; width: 100%; padding: .45rem; color: var(--ink); background: var(--surface); border: 1px solid var(--input-line); border-radius: .35rem; }
 button { padding: .45rem .8rem; color: var(--cream); background: var(--green); border: 0; border-radius: .35rem; cursor: pointer; }
-button:hover:not(:disabled) { background: var(--green-dark); }
+button:where(:hover:not(:disabled)) { background: var(--green-dark); }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
 button:disabled { opacity: .65; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }

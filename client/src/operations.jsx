@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, NavLink, Navigate, useLocation, useParams, useSearchParams } from 'react-router'
 import { dateTime, label, money } from './api'
 import { useResource, useSession } from './session'
+import { FormDropdown } from './dropdown'
 
 const sections = {
   ADMIN: [['overview', 'Overview'], ['catalogue', 'Catalogue'], ['network', 'Warehouses & staff'], ['stock', 'Stock'], ['batches', 'Batches'], ['trips', 'Trips'], ['exceptions', 'Exceptions'], ['disputes', 'Disputes'], ['settings', 'Delivery settings'], ['audit', 'Audit log']],
@@ -26,17 +27,23 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
   return <form className={fields.length ? 'stack ops-form' : 'ops-action'} onChange={() => setConfirming(false)} onSubmit={async event => {
     event.preventDefault()
     if (busy) return
+    const form = event.currentTarget
+    const data = new FormData(form)
+    const missingChoice = fields.find(input => input.options && input.props?.required !== false && !data.get(input.name))
+    if (missingChoice) {
+      setFeedback({ message: `Select ${missingChoice.title.toLowerCase()}.`, error: true })
+      form.querySelector(`[data-dropdown-name="${missingChoice.name}"]`)?.focus()
+      return
+    }
     if (confirm && (!confirming || !event.nativeEvent.submitter)) {
       setFeedback(null)
       setConfirming(true)
       return
     }
-    const form = event.currentTarget
     setConfirming(false)
     setFeedback(null)
     setBusy(true)
     try {
-      const data = new FormData(form)
       let body = fields.length ? payload(Object.fromEntries(data), data) : payload(undefined)
       if (changedOnly) {
         const original = payload(Object.fromEntries(fields.map(input => [input.name, String(input.props?.defaultValue ?? '')])))
@@ -57,12 +64,13 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
       setFeedback({ message: error.message, error: true })
     } finally { setBusy(false) }
   }}>
-    {fields.length > 0 && <div className="ops-fields">{fields.map(input => <label key={input.name}>{input.title}
-      {input.options ? <select name={input.name} required {...input.props}>
-        <option value="">Select {input.title.toLowerCase()}</option>
-        {input.options.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-      </select> : input.multiline ? <textarea name={input.name} required {...input.props} /> : <input name={input.name} required {...input.props} />}
-    </label>)}</div>}
+    {fields.length > 0 && <div className="ops-fields">{fields.map(input => input.options ?
+      <FormDropdown key={input.name} name={input.name} label={input.title} options={input.options}
+        placeholder={`Select ${input.title.toLowerCase()}`} {...input.props}
+        onChange={value => { setConfirming(false); input.props?.onChange?.(value) }} /> :
+      <label key={input.name}>{input.title}
+        {input.multiline ? <textarea name={input.name} required {...input.props} /> : <input name={input.name} required {...input.props} />}
+      </label>)}</div>}
     <div className="ops-confirm">
       {confirming && <p role="status" className="notice">{confirm}</p>}
       <div className="ops-inline-actions">
@@ -431,7 +439,7 @@ function TripPlanner({ onPlan }) {
   return <Panel title="Plan a trip">
     {[warehouses, staff, points].map((resource, index) => resource.error && <p key={index} role="alert">{resource.error}</p>)}
     <Action title="Plan trip" path="/trips/plan" keepValues fields={[
-      select('warehouseId', 'Warehouse', options((warehouses.data?.items ?? []).filter(item => item.active)), { value: warehouse, onChange: event => setWarehouse(event.target.value) }),
+      select('warehouseId', 'Warehouse', options((warehouses.data?.items ?? []).filter(item => item.active)), { value: warehouse, onChange: setWarehouse }),
       select('driverId', 'Driver', options(matching(staff).filter(item => item.role === 'DELIVERY' && item.phone))),
       select('anchorPickupPointId', 'Anchor pickup point', options(matching(points))),
       field('plannedAt', 'Planned time', { type: 'datetime-local', value: plannedAt, onChange: event => setPlannedAt(event.target.value) })
