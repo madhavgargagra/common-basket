@@ -16,3 +16,8 @@ export async function notifyBatchLocked(batch, session) {
     await notify(user.id, batch.id + '-locked', 'BATCH_LOCKED', { session, batchId: batch.id })
   }
 }
+
+export async function notifyAdmins(key, type, options) {
+  const admins = await User.find({ role: 'ADMIN', active: true }).select('_id').session(options.session)
+  for (const admin of admins) await notify(admin.id, key, type, options)
+}

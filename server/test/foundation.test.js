@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { on, once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import mongoose from 'mongoose'
@@ -10,7 +10,7 @@ import { createApp } from '../src/app.js'
 import { hashPassword } from '../src/auth.js'
 import { loadConfig } from '../src/config.js'
 import { connectDatabase } from '../src/database.js'
-import { Batch, GatewayRefund, Inventory, InventoryAdjustment, Order, Trip, User } from '../src/models.js'
+import { Batch, GatewayRefund, Inventory, InventoryAdjustment, Order, Trip, User, Wallet } from '../src/models.js'
 import { expireOrder } from '../src/jobs.js'
 import { realtime } from '../src/realtime.js'
 import { createSmsState } from '../src/sms-state.js'
@@ -19,6 +19,12 @@ const origin = 'http://localhost:5173'
 const password = 'fixture-password-12345'
 const gatewayToken = randomBytes(32).toString('hex')
 const testRedis = process.env.SMS_TEST_REDIS_URL
+
+async function waitForEvent(socket, event, matches) {
+  for await (const args of on(socket, event, { signal: AbortSignal.timeout(5000) })) {
+    if (matches(args[0])) return args
+  }
+}
 
 test('production SMS requires pilot opt-in and TLS Redis', () => {
   const env = { NODE_ENV: 'production', MONGODB_URI: 'mongodb://localhost', JWT_SECRET: 'a'.repeat(32) }
@@ -151,6 +157,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
     name: 'Driver', phone: '+16505550104', password, role: 'DELIVERY', warehouseId: warehouse._id
   }, admin)).data.user
   const driverToken = (await login('+16505550104', 'DELIVERY')).data.accessToken
+  await post('/admin/staff', 201, { name: 'Unassigned driver', phone: '+16505550106', password,
+    role: 'DELIVERY', warehouseId: warehouse._id }, admin)
+  const otherDriverToken = (await login('+16505550106', 'DELIVERY')).data.accessToken
   await call('/inventory', 403, { token: driverToken })
 
   const customerSession = await login('+16505550103', 'CUSTOMER')
@@ -211,18 +220,24 @@ test('password authentication and order lifecycle through trip settlement', { ti
 
   await patch('/admin/pickup-points/' + point._id, 200, { thresholdConfig: { metric: 'ORDERS', value: 2 } }, admin)
   const cart = { checkoutKey: randomUUID(), items: [{ productId: product._id, quantity: 1 }] }
+  const socket = io('http://127.0.0.1:' + server.address().port, {
+    auth: { token: customer }, transports: ['polling'], reconnection: false
+  })
+  t.after(() => socket.disconnect())
+  await once(socket, 'connect', { signal: AbortSignal.timeout(5000) })
+  const stockUpdate = waitForEvent(socket, 'resource:changed', resource => resource === 'stock')
   const first = (await post('/orders', 201, cart, customer)).data
+  assert.equal(Date.parse(first.expiresAt) - Date.parse(first.createdAt) >= 299_000, true)
+  assert.equal(Date.parse(first.expiresAt) - Date.parse(first.createdAt) <= 300_000, true)
+  assert.deepEqual(await stockUpdate, ['stock'])
+  const reservedProducts = (await call('/products?ids=' + product._id + ',' + later._id, 200, { token: customer })).data
+  assert.deepEqual(reservedProducts.items.map(({ id, available }) => [id, available]), [[product._id, 2]])
   assert.equal(first.deliveryFeePaise, 6000)
   assert.equal((await post('/orders', 201, cart, customer)).data._id, first._id)
   assert.equal((await Inventory.findById(stock._id)).reserved, 1)
   const firstPayment = (await post('/payments/create', 200, { orderId: first._id }, customer)).data.order
-  const socket = io('http://127.0.0.1:' + server.address().port, {
-    auth: { token: customer }, extraHeaders: { origin }, transports: ['websocket'], reconnection: false
-  })
-  t.after(() => socket.disconnect())
-  await once(socket, 'connect', { signal: AbortSignal.timeout(5000) })
   const batchUpdate = once(socket, 'batch:updated', { signal: AbortSignal.timeout(5000) })
-  const orderUpdate = once(socket, 'order:updated', { signal: AbortSignal.timeout(5000) })
+  const orderUpdate = waitForEvent(socket, 'order:updated', order => order.id === first._id && order.paymentStatus === 'PAID')
   await capture(firstPayment, false)
   await capture(firstPayment)
   const [[liveBatch], [liveOrder]] = await Promise.all([batchUpdate, orderUpdate])
@@ -240,8 +255,13 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal(second.deliveryFeePaise, 0)
   const secondPayment = (await post('/payments/create', 200, { orderId: second._id }, customer)).data.order
   await capture(secondPayment)
-  assert.equal((await Batch.findById(open._id)).status, 'LOCKED')
+  assert.equal((await Batch.findById(open._id)).status, 'OPEN')
   assert.equal((await Batch.findById(open._id)).customerCount, 1)
+  assert.equal((await Batch.findById(open._id)).orderCount, 2)
+  const batchPayments = (await call('/batches/' + open._id + '?limit=1', 200, { token: managerToken })).data
+  assert.deepEqual(batchPayments.payments, { gatewayPaise: 16000, walletPaise: 0 })
+  assert.equal(batchPayments.orders.items[0].items[0].pricePaise, 5000)
+  await post('/batches/' + open._id + '/trigger', 200, { reason: 'Test preparation' }, admin)
   assert.equal((await call('/orders/' + first._id, 200, { token: customer })).data.cancellation, null)
   await post('/orders/' + first._id + '/cancel', 409, undefined, customer)
   assert.equal((await call('/batches/current', 200, { token: customer })).data.batch, null)
@@ -312,8 +332,17 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal((await call('/orders/' + blockedOrder.id, 200, { token: customer })).data.cancellation.mayKeepDeliveryFee, false)
   await Batch.updateOne({ _id: blockedOrder.batchId }, { heldAttempts: 1 })
   const tripPath = '/trips/' + plan.trip._id
+  const driverSocket = io('http://127.0.0.1:' + server.address().port, {
+    auth: { token: driverToken }, extraHeaders: { origin }, transports: ['websocket'], reconnection: false
+  })
+  t.after(() => driverSocket.disconnect())
+  await once(driverSocket, 'connect', { signal: AbortSignal.timeout(5000) })
+  const assignment = once(driverSocket, 'notification:new', { signal: AbortSignal.timeout(5000) })
   await post(tripPath + '/confirm', 200, {}, admin)
+  assert.equal((await assignment)[0].type, 'DRIVER_TRIP_ASSIGNED')
+  const dispatch = once(driverSocket, 'notification:new', { signal: AbortSignal.timeout(5000) })
   await post(tripPath + '/dispatch', 200, {}, admin)
+  assert.equal((await dispatch)[0].type, 'DRIVER_TRIP_DISPATCHED')
   const driverNotices = (await call('/notifications?unread=true', 200, { token: driverToken })).data.items
   assert(driverNotices.some(notice => notice.type === 'DRIVER_TRIP_DISPATCHED' && notice.tripId === plan.trip._id))
   await call(tripPath, 403, { token: customer })
@@ -325,11 +354,20 @@ test('password authentication and order lifecycle through trip settlement', { ti
     assert.equal(Date.parse(arrived.pickupDeadline) - Date.parse(arrived.arrivedAt), 15 * 60_000)
     await patch(stopPath, 409, { status: 'COMPLETED' }, driverToken)
     const orders = stop.pickupPointId === point._id ? [first._id, second._id] : [libraryOrder.id]
-    for (const orderId of orders) {
-      const detail = (await call('/orders/' + orderId, 200, { token: customer })).data
-      assert.match(detail.pickupCode, /^\d{6}$/)
-      await post(stopPath + '/verify-pickup', 200, { orderId, code: detail.pickupCode }, driverToken)
-    }
+    const contacts = (await call(stopPath + '/orders', 200, { token: driverToken })).data.items
+    assert.equal(contacts[0].customerId, customerRecord.id)
+    assert.equal(contacts[0].customerName, 'Customer')
+    assert.equal(contacts[0].customerPhone, '+16505550103')
+    assert.equal(contacts[0].pickupCode, undefined)
+    assert.equal((await call(stopPath + '/orders', 200, { token: admin })).data.items[0].customerPhone, undefined)
+    await call(stopPath + '/orders', 404, { token: otherDriverToken })
+    const details = await Promise.all(orders.map(orderId => call('/orders/' + orderId, 200, { token: customer })))
+    const code = details[0].data.pickupCode
+    assert.match(code, /^\d{6}$/)
+    assert(details.every(detail => detail.data.pickupCode === code))
+    const verified = await post(stopPath + '/verify-pickup', 200, { orderId: orders[0], code }, driverToken)
+    assert.deepEqual(verified.data.orderIds.sort(), orders.sort())
+    assert((await call(stopPath + '/orders', 200, { token: driverToken })).data.items.every(item => !item.customerPhone))
     await patch(stopPath, 200, { status: 'COMPLETED' }, driverToken)
   }
   const form = new FormData()
@@ -407,6 +445,21 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal(cancelled.refundStatus, 'FULL')
   await post(cancelPath, 200, undefined, customer)
   assert.equal((await Inventory.findById(stock._id)).available, stockBeforeCancel + 1)
+
+  await Wallet.updateOne({ _id: customerRecord.id }, { balancePaise: 16000 }, { upsert: true })
+  const optOutCart = { ...cart, checkoutKey: randomUUID(), useWallet: false }
+  const optOut = (await post('/orders', 201, optOutCart, customer)).data
+  assert.equal(optOut.walletPaise, 0)
+  assert.equal(optOut.gatewayPaise, 11000)
+  await post('/orders', 409, { ...optOutCart, useWallet: true }, customer)
+  await Order.updateOne({ _id: optOut._id }, { expiresAt: new Date(0) })
+  await expireOrder(optOut._id)
+  assert.equal((await call('/wallet', 200, { token: customer })).data.balancePaise, 16000)
+  const optIn = (await post('/orders', 201, { ...cart, checkoutKey: randomUUID(), useWallet: true }, customer)).data
+  assert.equal(optIn.walletPaise, 11000)
+  assert.equal(optIn.gatewayPaise, 0)
+  await post('/payments/create', 200, { orderId: optIn._id }, customer)
+  assert.equal((await call('/wallet', 200, { token: customer })).data.balancePaise, 5000)
 
   await patch('/admin/staff/' + manager.id, 200, { active: false }, admin)
   await call('/inventory', 401, { token: managerToken })

@@ -58,8 +58,9 @@ export async function createCheckout(config, user, point, input) {
     const prior = await Order.findOne({ customerId: user.id, checkoutKey: input.checkoutKey }).session(session)
     if (prior) {
       const quantities = new Map(prior.items.map(item => [String(item.productId), item.quantity]))
-      if (input.items.length !== quantities.size || input.items.some(item => quantities.get(item.productId) !== item.quantity)) {
-        throw new HttpError(409, 'This checkout key already belongs to a different cart.')
+      if (prior.useWallet !== input.useWallet || input.items.length !== quantities.size ||
+          input.items.some(item => quantities.get(item.productId) !== item.quantity)) {
+        throw new HttpError(409, 'This checkout key already belongs to a different cart or wallet selection.')
       }
       return prior
     }
@@ -79,13 +80,13 @@ export async function createCheckout(config, user, point, input) {
     const batch = await Batch.findOne({ pickupPointId: current.id, status: 'OPEN' }).session(session)
     const carrier = await feeCarrier(batch?.id, user.id, session)
     const deliveryFeePaise = carrier ? 0 : current.feeCapPaise
-    const wallet = await Wallet.findById(user.id).session(session)
+    const wallet = input.useWallet ? await Wallet.findById(user.id).session(session) : null
     const walletPaise = Math.min(wallet?.balancePaise ?? 0, subtotalPaise + deliveryFeePaise)
     const order = await new Order({
       customerId: user.id, pickupPointId: current.id, warehouseId: current.warehouseId, address: user.address,
       pickupPoint: { name: current.name, address: current.address },
       items: items.map(({ available, ...item }) => item), subtotalPaise, feeCapPaise: current.feeCapPaise, baselineFeePaise: current.baselineFeePaise,
-      deliveryFeePaise, walletPaise, gatewayPaise: subtotalPaise + deliveryFeePaise - walletPaise,
+      deliveryFeePaise, useWallet: input.useWallet, walletPaise, gatewayPaise: subtotalPaise + deliveryFeePaise - walletPaise,
       expiresAt: new Date(Date.now() + config.RESERVATION_MINUTES * 60_000), checkoutKey: input.checkoutKey
     }).save({ session })
     await walletMovement(order, order.id + '-wallet-debit', 'CHECKOUT_DEBIT', -walletPaise, session)
@@ -234,7 +235,7 @@ export async function settlePayment(orderId, payment) {
     batch.orderCount++
     batch.totalPaise += order.subtotalPaise
     if (!sameCustomer) batch.customerCount++
-    const value = { CUSTOMERS: batch.customerCount, ORDERS: batch.orderCount, VALUE_PAISE: batch.totalPaise }[batch.thresholdConfig.metric]
+    const value = batch.thresholdConfig.metric === 'VALUE_PAISE' ? batch.totalPaise : batch.customerCount
     if (value >= batch.thresholdConfig.value) {
       batch.set({ status: 'LOCKED', lockReason: 'THRESHOLD_MET', lockedAt: new Date() })
       await new Audit({ actorId: order.customerId, action: 'BATCH_LOCKED_THRESHOLD', targetId: batch.id }).save({ session })

@@ -36,6 +36,7 @@ const adjustment = z.strictObject({
 const catalogueQuery = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
+  ids: z.string().transform(value => value.split(',')).pipe(z.array(id).min(1).max(30)).optional(),
   categoryId: id.optional(),
   search: z.string().trim().max(80).optional()
 })
@@ -57,6 +58,7 @@ function warehouseScope(user, warehouseId) {
 function productPipeline(warehouseId, query = {}, productId) {
   const filter = { active: true }
   if (productId) filter._id = new mongoose.Types.ObjectId(productId)
+  if (query.ids) filter._id = { $in: query.ids.map(value => new mongoose.Types.ObjectId(value)) }
   if (query.categoryId) filter.categoryId = new mongoose.Types.ObjectId(query.categoryId)
   if (query.search) {
     const expression = new RegExp(query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')

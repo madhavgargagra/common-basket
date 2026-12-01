@@ -155,6 +155,7 @@ export const Order = model('Order', new Schema({
   feeCapPaise: { type: Number, required: true },
   baselineFeePaise: { type: Number, required: true },
   deliveryFeePaise: { type: Number, required: true },
+  useWallet: { type: Boolean, default: true },
   walletPaise: { type: Number, required: true },
   gatewayPaise: { type: Number, required: true },
   paymentStatus: { type: String, enum: ['PENDING', 'PAID', 'FAILED', 'EXPIRED'], default: 'PENDING' },

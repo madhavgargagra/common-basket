@@ -8,7 +8,7 @@ import { audit } from './fulfilment.js'
 import { HttpError, id } from './http.js'
 import { Dispute, Expense, Ledger, Order, Settlement, Trip } from './models.js'
 import { findRecord, list } from './network.js'
-import { notify } from './notifications.js'
+import { notify, notifyAdmins } from './notifications.js'
 import { walletMovement } from './order-service.js'
 
 const receiptUpload = multer({ limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 3, parts: 5 } }).single('receipt')
@@ -136,6 +136,7 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
         description: input.description, amountPaise: input.amountPaise
       }).save({ session })
       await audit(req.user.id, 'EXPENSE_SUBMITTED', expense.id, session)
+      await notifyAdmins(expense.id + '-submitted', 'EXPENSE_SUBMITTED', { session, tripId: trip.id })
       return expense
     })
     res.status(201).json(expense)
@@ -164,6 +165,7 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
       expense.set({ status, reviewedBy: req.user.id, reviewedAt: new Date() })
       await expense.save({ session })
       await audit(req.user.id, 'EXPENSE_' + status, expense.id, session)
+      await notify(expense.submittedBy, expense.id + '-reviewed', 'EXPENSE_' + status, { session, tripId: trip.id })
       return expense
     })
     res.json(expense)

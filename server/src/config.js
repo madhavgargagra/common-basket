@@ -19,7 +19,7 @@ export function loadConfig(env = process.env) {
     CLOUDINARY_CLOUD_NAME: z.string().optional(),
     CLOUDINARY_API_KEY: z.string().optional(),
     CLOUDINARY_API_SECRET: z.string().optional(),
-    RESERVATION_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
+    RESERVATION_MINUTES: z.coerce.number().int().min(1).max(60).default(5).transform(minutes => Math.min(minutes, 5)),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
     COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax')
   }).parse(env)

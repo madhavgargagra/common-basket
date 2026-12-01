@@ -12,6 +12,7 @@ import { checkoutItems, createCheckout, lockPickupPoint, releaseReservation, ret
 
 const checkout = z.strictObject({
   checkoutKey: z.uuid(),
+  useWallet: z.boolean().default(true),
   items: z.array(z.strictObject({ productId: id, quantity: z.number().int().min(1).max(100) })).min(1).max(30)
     .refine(items => new Set(items.map(item => item.productId.toLowerCase())).size === items.length, 'List each product once.')
 })
@@ -205,7 +206,12 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       { $match: { $expr: { $gt: ['$items.quantity', { $ifNull: ['$items.unavailableQuantity', 0] }] } } },
       { $group: { _id: null, total: { $sum: 1 }, packed: { $sum: { $cond: ['$items.packed', 1, 0] } } } }
     ]))[0]
-    res.json({ batch, orders, ...(batch.status === 'PREPARING' && { picking: { total: picking?.total ?? 0, packed: picking?.packed ?? 0 } }) })
+    const [payments] = await Order.aggregate([
+      { $match: { batchId: batch._id, paymentStatus: 'PAID' } },
+      { $group: { _id: null, gatewayPaise: { $sum: '$gatewayPaise' }, walletPaise: { $sum: '$walletPaise' } } }
+    ])
+    res.json({ batch, orders, payments: { gatewayPaise: payments?.gatewayPaise ?? 0, walletPaise: payments?.walletPaise ?? 0 },
+      ...(batch.status === 'PREPARING' && { picking: { total: picking?.total ?? 0, packed: picking?.packed ?? 0 } }) })
   })
   router.post('/batches/:id/trigger', auth, allow('ADMIN'), async (req, res) => {
     const { reason } = z.strictObject({ reason: name }).parse(req.body)

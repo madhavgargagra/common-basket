@@ -6,7 +6,7 @@ import { allow, limiter, requireAuth } from './auth.js'
 import { HttpError, id } from './http.js'
 import { Audit, Batch, Inventory, InventoryAdjustment, Order, PickupPoint, Settings, Trip, User } from './models.js'
 import { findRecord, list, mutation } from './network.js'
-import { notify } from './notifications.js'
+import { notify, notifyAdmins } from './notifications.js'
 import { lockPickupPoint, restoreStock, returnOrder, walletMovement } from './order-service.js'
 
 const transaction = callback => mongoose.connection.transaction(callback)
@@ -140,6 +140,7 @@ export function fulfilmentRoutes(config) {
         fulfilmentStatus: status === 'PREPARING' ? 'PREPARING' : 'READY_FOR_DISPATCH'
       }, { session })
       await audit(req.user.id, 'BATCH_' + status, batch.id, session)
+      if (status === 'READY_FOR_TRIP') await notifyAdmins(batch.id + '-ready', 'BATCH_READY_FOR_TRIP', { session, batchId: batch.id })
       return batch
     })
     res.json(batch)
@@ -228,12 +229,21 @@ export function fulfilmentRoutes(config) {
     const trip = await findRecord(Trip, req.params.id, driverScope(req.user))
     const stop = getStop(trip, req.params.stopId)
     const filter = { tripId: trip.id, batchId: { $in: stop.batchIds }, ...activeOrders }
-    res.json(await list(Order, req.query, filter, order => ({
+    const result = await list(Order, req.query, filter)
+    const customers = await User.find({ _id: { $in: result.items.map(order => order.customerId) } })
+      .select(req.user.role === 'DELIVERY' ? 'name phone' : 'name')
+    const contactById = new Map(customers.map(customer => [customer.id, customer]))
+    const openStop = ['PLANNED', 'ARRIVED', 'WAITING'].includes(stop.status) &&
+      ['DISPATCHED', 'IN_PROGRESS'].includes(trip.status)
+    res.set('Cache-Control', 'private, no-store').json({ ...result, items: result.items.map(order => ({
       id: order.id, fulfilmentStatus: order.fulfilmentStatus,
+      customerId: order.customerId, customerName: contactById.get(String(order.customerId))?.name,
+      ...(req.user.role === 'DELIVERY' && openStop && ['DISPATCHED', 'AT_PICKUP_POINT'].includes(order.fulfilmentStatus) &&
+        { customerPhone: contactById.get(String(order.customerId))?.phone }),
       items: order.items.filter(item => item.quantity > item.unavailableQuantity).map(item => ({
         name: item.name, quantity: item.quantity - item.unavailableQuantity
       }))
-    })))
+    })) })
   })
 
   router.post('/trips/plan', ...admin, async (req, res) => {
@@ -325,15 +335,21 @@ export function fulfilmentRoutes(config) {
           trip.set({ status: 'COMPLETED', completedAt: new Date() })
         } else {
           trip.status = status
+          if (action === 'confirm') {
+            await notify(trip.driverId, trip.id + '-driver-assigned', 'DRIVER_TRIP_ASSIGNED', { session, tripId: trip.id })
+          }
           if (action === 'dispatch') {
             trip.dispatchedAt = new Date()
             await notify(trip.driverId, trip.id + '-driver-dispatch', 'DRIVER_TRIP_DISPATCHED', { session, tripId: trip.id })
             await Batch.updateMany({ tripId: trip.id }, { status: 'DISPATCHED' }, { session })
             const orders = await Order.find({ ...activeOrders, tripId: trip.id }).session(session)
+            const codes = new Map()
             for (const order of orders) {
-              order.set({ fulfilmentStatus: 'DISPATCHED', pickupCode: String(randomInt(1_000_000)).padStart(6, '0') })
+              const group = String(order.batchId) + ':' + order.customerId
+              if (!codes.has(group)) codes.set(group, String(randomInt(1_000_000)).padStart(6, '0'))
+              order.set({ fulfilmentStatus: 'DISPATCHED', pickupCode: codes.get(group) })
               await order.save({ session })
-              await notify(order.customerId, order.id + '-dispatch', 'ORDER_DISPATCHED', { session, batchId: order.batchId })
+              await notify(order.customerId, group + '-dispatch-' + trip.id, 'ORDER_DISPATCHED', { session, batchId: order.batchId })
             }
           }
         }
@@ -358,6 +374,9 @@ export function fulfilmentRoutes(config) {
         trip.status = 'IN_PROGRESS'
         await Order.updateMany({ tripId: trip.id, batchId: { $in: stop.batchIds }, fulfilmentStatus: 'DISPATCHED' },
           { fulfilmentStatus: 'AT_PICKUP_POINT' }, { session })
+        const customers = await Order.distinct('customerId', { tripId: trip.id, batchId: { $in: stop.batchIds },
+          fulfilmentStatus: 'AT_PICKUP_POINT' }).session(session)
+        for (const customerId of customers) await notify(customerId, stop.id + '-arrived', 'PICKUP_ARRIVED', { session })
       } else if (status === 'WAITING' && stop.status === 'ARRIVED') {
         // The waiting clock starts at arrival.
       } else if (status === 'COMPLETED' && ['ARRIVED', 'WAITING'].includes(stop.status)) {
@@ -381,7 +400,7 @@ export function fulfilmentRoutes(config) {
 
   router.post('/trips/:id/stops/:stopId/verify-pickup', ...delivery, limiter(60_000, 35), async (req, res) => {
     const input = z.strictObject({ orderId: id, code: z.string().regex(/^\d{6}$/) }).parse(req.body)
-    const order = await transaction(async session => {
+    const collected = await transaction(async session => {
       const trip = await findRecord(Trip, req.params.id, driverScope(req.user)).session(session)
       const stop = getStop(trip, req.params.stopId)
       const settings = await deliverySettings(session)
@@ -391,12 +410,16 @@ export function fulfilmentRoutes(config) {
       const order = await Order.findOne({ _id: input.orderId, tripId: trip.id, batchId: { $in: stop.batchIds },
         fulfilmentStatus: 'AT_PICKUP_POINT', pickupCode: input.code }).session(session)
       if (!order) throw new HttpError(422, 'Invalid pickup code or order.')
-      order.set({ fulfilmentStatus: 'COLLECTED', collectedAt: new Date(), pickupCode: undefined })
-      await order.save({ session })
-      await audit(req.user.id, 'ORDER_COLLECTED', order.id, session)
-      return order
+      const group = { tripId: trip.id, batchId: order.batchId, customerId: order.customerId,
+        fulfilmentStatus: 'AT_PICKUP_POINT', pickupCode: input.code }
+      const orders = await Order.find(group).select('_id').session(session)
+      await Order.updateMany(group, { $set: { fulfilmentStatus: 'COLLECTED', collectedAt: new Date() },
+        $unset: { pickupCode: 1 } }, { session })
+      for (const item of orders) await audit(req.user.id, 'ORDER_COLLECTED', item.id, session)
+      await notify(order.customerId, order.id + '-collected', 'ORDER_COLLECTED', { session, batchId: order.batchId })
+      return orders.map(item => item.id)
     })
-    res.json({ orderId: order.id, status: order.fulfilmentStatus })
+    res.json({ orderId: input.orderId, orderIds: collected, status: 'COLLECTED' })
   })
 
   router.post('/trips/:id/stops/:stopId/report-inaccessible', ...delivery, async (req, res) => {
