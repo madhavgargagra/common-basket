@@ -305,9 +305,29 @@ input { width: 100%; min-height: 45px; padding: .62rem .7rem; background: var(--
 .ops-nav a:focus-visible { outline-color: var(--yellow); }
 .ops-mobile-nav { display: none; }
 .ops-grid, .ops-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 370px), 1fr)); gap: 1rem; align-items: start; }
-.ops-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
-.ops-metrics .panel { border-top: .25rem solid var(--sage); }
-.ops-metrics strong { font-size: var(--text-metric); }
+.ops-overview { display: grid; gap: 1.25rem; }
+.ops-overview h2 { margin-bottom: .65rem; }
+.ops-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: stretch; }
+.ops-metrics .panel { display: grid; align-content: space-between; gap: .4rem; border-top: .25rem solid var(--sage); padding: .8rem; text-decoration: none; font-weight: 650; overflow-wrap: anywhere; }
+.ops-metrics strong { font-size: var(--text-metric); line-height: 1.15; }
+.ops-shortcuts { display: grid; gap: .65rem; }
+.ops-shortcuts a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .65rem; text-decoration: none; }
+.ops-shortcuts .muted { grid-column: 1; line-height: 1.4; }
+.ops-shortcuts [aria-hidden] { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.ops-shortcuts a:hover, .ops-metric-link:hover { border-color: var(--green); background: var(--wash); }
+@media (min-width: 720px) {
+  .ops-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ops-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ops-create { padding: .15rem .75rem; margin-bottom: .65rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--wash); }
+.ops-panel .ops-create > summary { min-height: 44px; padding-block: .6rem; }
+.stock-record > summary { min-height: 44px; }
+.stock-record > summary > span:first-of-type { display: inline-block; vertical-align: middle; margin-inline-end: .45rem; max-width: 100%; }
+.stock-record > summary .status-pill, .batch-queue .status-pill { display: inline-block; margin-top: .25rem; font-size: .8rem; }
+.stock-record > p { margin-block: .4rem; }
+.batch-detail .back-link { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: .15rem; }
+.batch-packing { display: grid; gap: .4rem; }
+.batch-packing progress { width: 100%; height: .65rem; accent-color: var(--green); }
 .ops-panel { min-width: 0; margin-bottom: 1rem; }
 .ops-panel > h2 { margin-bottom: .85rem; }
 .ops-panel .button:not(:disabled)[aria-pressed='true'] { background: var(--wash); }
@@ -421,7 +441,7 @@ code { letter-spacing: .12em; font-weight: 700; }
   .basket-review-link > span:last-child { text-align: end; }
   .basket-review-link > span > span { color: var(--yellow); font-weight: 700; }
   .pickup-verify .button { width: 100%; }
-  .driver-trip-selected .trip-queue { display: none; }
+  .driver-trip-selected .trip-queue, .batch-selected .batch-queue { display: none; }
   .operations:has(.driver-trip-selected) > .page-heading {
     position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }

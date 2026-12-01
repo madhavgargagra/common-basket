@@ -10,6 +10,13 @@ const sections = {
   DELIVERY: [['trips', 'Assigned trips']]
 }
 
+const adminGroups = [
+  ['Overview', ['overview']],
+  ['Inventory and fulfilment', ['stock', 'batches', 'trips', 'exceptions']],
+  ['Catalogue and accounts', ['catalogue', 'network']],
+  ['Support and settings', ['disputes', 'settings', 'audit']]
+]
+
 const recordId = record => record.id ?? record._id
 const options = records => records.map(record => [recordId(record), record.name])
 const choices = values => values.map(value => [value, label(value)])
@@ -150,12 +157,35 @@ function Panel({ title, children }) {
   return <section className="panel ops-panel"><h2>{title}</h2>{children}</section>
 }
 
+function AddRecord({ title, children }) {
+  return <details className="ops-create"><summary>{title}</summary>{children}</details>
+}
+
 function Overview() {
   const stats = useResource('/admin/dashboard')
-  if (stats.loading) return <p role="status">Loading overview…</p>
-  if (stats.error) return <p role="alert">{stats.error}</p>
-  return <div className="ops-metrics">{Object.entries({ openBatches: 'Open batches', pendingOrders: 'Pending orders', activeTrips: 'Active trips', unresolvedDisputes: 'Open disputes' }).map(([key, title]) =>
-    <article className="panel" key={key}><h2>{key === 'unresolvedDisputes' ? <Link to="/operations/disputes">{title}</Link> : title}</h2><strong>{stats.data[key]}</strong></article>)}</div>
+  return <div className="ops-overview">
+    <section aria-labelledby="operations-status">
+      <h2 id="operations-status">Current workload</h2>
+      {stats.loading && <p role="status">Loading overview…</p>}
+      {stats.error && <div className="panel" role="alert"><p>{stats.error}</p><button type="button" className="button button-outline" onClick={stats.reload}>Try again</button></div>}
+      {stats.data && <div className="ops-metrics">{[
+        ['openBatches', 'Open batches', 'batches'], ['pendingOrders', 'Pending payments'], ['activeTrips', 'Active trips', 'trips'], ['unresolvedDisputes', 'Open disputes', 'disputes']
+      ].map(([key, title, section]) => section
+        ? <Link className="panel ops-metric-link" to={`/operations/${section}`} key={key}><span>{title} <span aria-hidden="true">→</span></span><strong>{stats.data[key]}</strong></Link>
+        : <div className="panel" key={key}><span>{title}</span><strong>{stats.data[key]}</strong></div>)}</div>}
+    </section>
+    <section aria-labelledby="operations-shortcuts">
+      <h2 id="operations-shortcuts">Manage operations</h2>
+      <div className="ops-shortcuts">{[
+        ['stock', 'Manage stock', 'Check availability and adjust stock.'],
+        ['catalogue', 'Manage catalogue', 'Add or edit products and categories.'],
+        ['network', 'Warehouses & staff', 'Manage pickup points and staff assignments.'],
+        ['exceptions', 'Resolve exceptions', 'Review held batches and pending returns.']
+      ].map(([section, title, description]) => <Link className="panel" key={section} to={`/operations/${section}`}>
+        <strong>{title}</strong><span className="muted">{description}</span><span aria-hidden="true">→</span>
+      </Link>)}</div>
+    </section>
+  </div>
 }
 
 function categoryFields(item = {}) {
@@ -191,12 +221,12 @@ function Catalogue() {
   const categoryOptions = options(allCategories.data?.items ?? [])
   return <div className="ops-grid">
     <Panel title="Categories">
-      <Action title="Add category" path="/admin/categories" fields={categoryFields()} done={updateCategories} />
+      <AddRecord title="Add category"><Action title="Save category" path="/admin/categories" fields={categoryFields()} done={updateCategories} /></AddRecord>
       <List resource={categories}>{item => <EditRecord title="Save category" path="/admin/categories" item={item} summary={item.slug} fields={categoryFields(item)} done={updateCategories} />}</List>
       <Pager resource={categories} />
     </Panel>
     <Panel title="Products">
-      <Action title="Add product" path="/admin/products" fields={productFields(categoryOptions)} payload={productPayload} done={products.reload} />
+      <AddRecord title="Add product"><Action title="Save product" path="/admin/products" fields={productFields(categoryOptions)} payload={productPayload} done={products.reload} /></AddRecord>
       <List resource={products}>{item => <EditRecord title="Save product" path="/admin/products" item={item} summary={`${item.sku} · ${money(item.pricePaise)}`} fields={productFields(categoryOptions, item)} payload={productPayload} done={products.reload} />}</List>
       <Pager resource={products} />
     </Panel>
@@ -271,17 +301,17 @@ function Network() {
   const reloadWarehouses = () => { warehouses.reload(); allWarehouses.reload() }
   return <div className="ops-grid">
     <Panel title="Warehouses">
-      <Action title="Add warehouse" path="/admin/warehouses" fields={warehouseFields()} done={reloadWarehouses} />
+      <AddRecord title="Add warehouse"><Action title="Save warehouse" path="/admin/warehouses" fields={warehouseFields()} done={reloadWarehouses} /></AddRecord>
       <List resource={warehouses}>{item => <EditRecord title="Save warehouse" path="/admin/warehouses" item={item} summary={item.address} fields={warehouseFields(item)} done={reloadWarehouses} />}</List><Pager resource={warehouses} />
     </Panel>
     <Panel title="Pickup points">
-      <Action title="Add pickup point" path="/admin/pickup-points" fields={pickupFields(activeWarehouses)} payload={pickupPayload} done={points.reload} />
+      <AddRecord title="Add pickup point"><Action title="Save pickup point" path="/admin/pickup-points" fields={pickupFields(activeWarehouses)} payload={pickupPayload} done={points.reload} /></AddRecord>
       <List resource={points}>{point => <EditRecord title="Save pickup point" path="/admin/pickup-points" item={point} summary={`${label(point.accessibility?.status)} · ${point.pincodes.join(', ')}`} fields={pickupFields(activeWarehouses, point)} payload={pickupPayload} done={points.reload}>
         <PickupAccessibility id={recordId(point)} status={point.accessibility?.status} done={points.reload} />
       </EditRecord>}</List><Pager resource={points} />
     </Panel>
     <Panel title="Staff accounts">
-      <Action title="Add staff account" path="/admin/staff" fields={staffFields(activeWarehouses)} payload={staffPayload} done={staff.reload} />
+      <AddRecord title="Add staff account"><Action title="Save staff account" path="/admin/staff" fields={staffFields(activeWarehouses)} payload={staffPayload} done={staff.reload} /></AddRecord>
       <List resource={staff}>{item => {
         const ownAccount = recordId(item) === session.user.id
         return <EditRecord title="Save staff account" path="/admin/staff" item={item} summary={`${label(item.role)} · ${item.phone ?? 'Phone not set'}`} fields={staffFields(activeWarehouses, item, ownAccount)} payload={staffPayload}
@@ -298,8 +328,12 @@ function Stock({ admin }) {
   const reason = field('reason', 'Reason')
   return <div className="ops-grid">
     <Panel title="Inventory">
-      <List resource={stock}>{item => <details><summary>{item.productName || item.productId} · {item.available} available</summary>
-        <p>{item.unavailable} unavailable{item.warehouseName ? ` · ${item.warehouseName}` : ''}</p>
+      <List resource={stock} empty="No stock records yet.">{item => <details className="stock-record"><summary>
+        <span><strong>{item.productName || item.productId}</strong>{item.warehouseName && <small>{item.warehouseName}</small>}</span>
+        <span className={`status-pill ${item.available ? 'status-paid' : ''}`}>{item.available ? `${item.available} available` : 'Out of stock'}</span>
+      </summary>
+        <p className="muted">{item.unavailable} unavailable</p>
+        <p className="muted">Enter changes to the counts. Use a minus sign to subtract stock.</p>
         <Action title="Adjust stock" path={`/inventory/${recordId(item)}`} method="PATCH" fields={[
           number('availableDelta', 'Available change', { defaultValue: 0 }), number('unavailableDelta', 'Unavailable change', { defaultValue: 0 }), reason
         ]} payload={data => ({ ...data, availableDelta: Number(data.availableDelta), unavailableDelta: Number(data.unavailableDelta) })} done={stock.reload} />
@@ -319,7 +353,8 @@ function Batches({ admin }) {
   const [query, setQuery] = useSearchParams()
   const batchId = query.get('batch')
   const selected = /^[a-f0-9]{24}$/i.test(batchId ?? '') ? batchId : null
-  return <div className="ops-grid"><Panel title="Batch queue">
+  return <div className={`ops-grid ${selected ? 'batch-selected' : ''}`}><section className="panel ops-panel batch-queue"><h2>Batch queue</h2>
+    <AddRecord title="Bulk batch actions">
     <BulkListAction title="Start all locked batches" listPath="/batches" disabled={!batches.data?.total}
       eligible={batch => batch.status === 'LOCKED'} apply={(api, id) => api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'PREPARING' } })}
       confirm="Start preparation for every locked batch in this queue?" done={batches.reload} />
@@ -329,10 +364,13 @@ function Batches({ admin }) {
         if (!picking || picking.packed !== picking.total) return false
         return api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'READY_FOR_TRIP', requirePacked: true } })
       }} confirm="Mark every fully packed batch in this queue ready for a trip?" done={batches.reload} />
-    <List resource={batches}>{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong><small>{label(batch.status)} · {dateTime(batch.createdAt)}</small></div>
+    </AddRecord>
+    <List resource={batches} empty="No batches in this queue yet.">{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong>
+      <small>{dateTime(batch.createdAt)} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</small>
+      <span className={`status-pill ${['READY_FOR_TRIP', 'COMPLETED'].includes(batch.status) ? 'status-paid' : ''}`}>{label(batch.status)}</span></div>
       <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ batch: recordId(batch) })}>View batch</button></>}</List>
     <Pager resource={batches} />
-  </Panel>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} />}</div>
+  </section>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} />}</div>
 }
 
 function BatchDetail({ id, admin, reloadList }) {
@@ -344,7 +382,11 @@ function BatchDetail({ id, admin, reloadList }) {
   const orders = { ...detail, data: detail.data?.orders, page, setPage }
   const picking = detail.data?.picking
   const payments = detail.data?.payments
-  return <Panel title={`Batch ${id.slice(-8)}`}>
+  const heading = useRef(null)
+  useEffect(() => { heading.current.focus() }, [])
+  return <section className="panel ops-panel batch-detail">
+    <Link className="back-link" to="/operations/batches">← Batch queue</Link>
+    <h2 ref={heading} tabIndex={-1}>Batch {id.slice(-8)}</h2>
     {detail.loading && <p role="status">Loading batch…</p>}
     {detail.error && <p role="alert">{detail.error}</p>}
     {batch && <>
@@ -360,7 +402,10 @@ function BatchDetail({ id, admin, reloadList }) {
       {admin && batch.status === 'OPEN' && <Action title="Lock batch early" path={path + '/trigger'} fields={[field('reason', 'Reason for locking')]} confirm="Lock this batch to new orders?" done={reload} />}
       {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={reload} />}
       {batch.status === 'PREPARING' && <Action title="Mark ready for trip" path={path + '/prepare'} payload={() => ({ status: 'READY_FOR_TRIP' })} done={reload} />}
-      {picking && <div className="notice" role="status">{picking.packed} of {picking.total} product lines packed · {picking.total - picking.packed} remaining</div>}
+      {picking && <div className="notice batch-packing">
+        <span role="status">{picking.packed} of {picking.total} product lines packed · {picking.total - picking.packed} remaining</span>
+        {picking.total > 0 && <progress aria-label="Product lines packed" value={picking.packed} max={picking.total} />}
+      </div>}
       {picking?.total > 0 && <div className="ops-inline-actions">
         <Action title="Mark all items packed" path={path + '/picking/all'} method="PATCH" payload={() => ({ packed: true })}
           confirm="Confirm that all available items in this batch are packed?" confirmLabel="Mark all packed"
@@ -375,7 +420,7 @@ function BatchDetail({ id, admin, reloadList }) {
       <h3>Orders</h3>
       <List resource={orders}>{order => <PickingOrder order={order} path={path} preparing={batch.status === 'PREPARING'} reload={reload} />}</List><Pager resource={orders} />
     </>}
-  </Panel>
+  </section>
 }
 
 function PickingOrder({ order, path, preparing, reload }) {
@@ -845,9 +890,9 @@ export function Operations() {
     <div className="page-heading"><div><h1>{driver ? 'Delivery trips' : sectionTitle}</h1><p className="muted">{session.user.name} · {driver ? 'Driver' : label(role)}</p></div></div>
     {!driver && <nav className={`ops-nav ${admin ? 'ops-admin-tabs' : ''}`} aria-label="Operations">{menu.map(([key, title]) => <NavLink key={key} to={`/operations/${key}`}>{title}</NavLink>)}</nav>}
     {admin && <nav className="ops-mobile-nav" aria-label="Operations">
-      <Dropdown label="Operations section" display={sectionTitle} groups={[{
-        options: menu, selected: section, onSelect: next => navigate(`/operations/${next}`)
-      }]} />
+      <Dropdown label="Operations section" display={sectionTitle} groups={adminGroups.map(([title, keys]) => ({
+        title, options: keys.map(key => menu.find(([id]) => id === key)), selected: section, onSelect: next => navigate(`/operations/${next}`)
+      }))} />
     </nav>}
     {section === 'overview' && <Overview />}
     {section === 'catalogue' && <Catalogue />}
