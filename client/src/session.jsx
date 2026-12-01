@@ -10,8 +10,16 @@ export function SessionProvider({ children }) {
   const current = useRef(undefined)
   const inProgress = useRef(null)
   const [smsDemo, setSmsDemo] = useState(false)
-  const [live, setLive] = useState(null)
-  const [latestNotification, setLatestNotification] = useState(null)
+  const listeners = useRef(new Set())
+  const [notifications, setNotifications] = useState([])
+  const seen = useRef(new Set())
+  const subscribe = useCallback(listener => {
+    listeners.current.add(listener)
+    return () => listeners.current.delete(listener)
+  }, [])
+  const dismissNotification = useCallback(id => {
+    setNotifications(items => items.filter(item => item.id !== id))
+  }, [])
 
   const save = useCallback(next => {
     current.current = next
@@ -19,8 +27,8 @@ export function SessionProvider({ children }) {
   }, [])
 
   const clearSession = useCallback(() => {
-    setLive(null)
-    setLatestNotification(null)
+    setNotifications([])
+    seen.current.clear()
     save(null)
   }, [save])
 
@@ -54,19 +62,56 @@ export function SessionProvider({ children }) {
 
   const token = session?.accessToken
   const pickupId = session?.user.pickupPointId
+  const userId = session?.user.id
+  const noticeSince = useRef(0)
+  useEffect(() => {
+    setNotifications([])
+    seen.current.clear()
+    noticeSince.current = Date.now()
+  }, [userId])
   useEffect(() => {
     if (!token) return
-    const socket = io(apiOrigin || window.location.origin, { auth: { token }, transports: ['websocket'] })
-    socket.on('batch:updated', data => setLive({ type: 'batch', data }))
-    socket.on('order:updated', data => setLive({ type: 'order', data }))
-    socket.on('notification:new', setLatestNotification)
-    return () => socket.disconnect()
-  }, [token, pickupId])
+    const socket = io(apiOrigin || window.location.origin, { auth: { token } })
+    const emit = (type, id) => listeners.current.forEach(listener => listener(type, id))
+    const queue = notice => {
+      const id = notice.id ?? notice._id
+      if (seen.current.has(id)) return
+      seen.current.add(id)
+      if (seen.current.size > 200) seen.current.delete(seen.current.values().next().value)
+      setNotifications(items => [...items.slice(-9), { ...notice, id }])
+      emit('notifications')
+    }
+    const controller = new AbortController()
+    socket.on('connect', () => {
+      emit('all')
+      api('/notifications?limit=100&unread=true', { signal: controller.signal }).then(result => {
+        if (!controller.signal.aborted) result.items.filter(item => Date.parse(item.createdAt) >= noticeSince.current).reverse().forEach(queue)
+      }).catch(() => {})
+    })
+    socket.on('resource:changed', emit)
+    socket.on('batch:updated', () => emit('batch'))
+    socket.on('order:updated', data => emit('order', data.id))
+    socket.on('notification:new', queue)
+    const timer = setTimeout(() => refresh().catch(() => {}), 13 * 60_000)
+    const catchUp = () => {
+      if (document.visibilityState === 'visible') {
+        emit('all')
+        if (!socket.active) refresh().catch(() => {})
+      }
+    }
+    document.addEventListener('visibilitychange', catchUp)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+      document.removeEventListener('visibilitychange', catchUp)
+      socket.disconnect()
+    }
+  }, [token, pickupId, api, refresh])
 
   const value = useMemo(() => ({
-    session, save, clearSession, api, smsDemo, live, latestNotification,
+    session, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification,
     updateUser(user) { save({ ...current.current, user }) }
-  }), [session, save, clearSession, api, smsDemo, live, latestNotification])
+  }), [session, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
@@ -82,11 +127,33 @@ export function SignedInOnly({ customerOnly = false }) {
   return <Outlet />
 }
 
+const affectedPaths = {
+  stock: /^\/(products|inventory)(\/|$)/,
+  catalogue: /^\/(products|categories|inventory|admin\/(products|categories))(\/|$)/,
+  network: /^\/(pickup-points|products|categories|batches\/current|admin\/(pickup-points|warehouses|staff|settings|exceptions))(\/|$)/,
+  batch: /^\/(batches\/current|orders\/[^/]+)$/,
+  operations: /^\/(batches(?!\/current)|trips|settlements\/my|disputes\/my|admin\/(dashboard|exceptions|disputes))(\/|$)/,
+  wallet: /^\/(wallet|settlements\/my)(\/|$)/,
+  audit: /^\/admin\/audit-logs(\/|$)/,
+  notifications: /^\/notifications(\/|$)/
+}
+
 export function useResource(path) {
-  const { api } = useSession()
+  const { api, subscribe } = useSession()
   const [state, setState] = useState({ path: null, data: null, error: '' })
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion(value => value + 1), [])
+  useEffect(() => {
+    if (!path) return
+    const endpoint = path.split('?')[0]
+    let pending
+    const unsubscribe = subscribe((type, id) => {
+      const affected = type === 'all' || affectedPaths[type]?.test(endpoint) ||
+        (type === 'order' && (endpoint === '/orders/my' || endpoint === '/orders/' + id))
+      if (affected && !pending) pending = setTimeout(() => { pending = null; reload() }, 150)
+    })
+    return () => { unsubscribe(); clearTimeout(pending) }
+  }, [path, reload, subscribe])
   useEffect(() => {
     if (!path) return
     const controller = new AbortController()

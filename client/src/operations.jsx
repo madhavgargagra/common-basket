@@ -171,7 +171,7 @@ function warehouseFields(item = {}) {
   return [field('name', 'Name', { defaultValue: item.name, maxLength: 120 }), field('address', 'Address', { defaultValue: item.address, maxLength: 250 })]
 }
 
-const thresholdOptions = [['CUSTOMERS', 'Customers'], ['ORDERS', 'Orders'], ['VALUE_PAISE', 'Order value (₹)']]
+const thresholdOptions = [['CUSTOMERS', 'Customers'], ['ORDERS', 'Orders (one per customer)'], ['VALUE_PAISE', 'Order value (₹)']]
 
 function pickupFields(warehouses, item = {}) {
   const metric = item.thresholdConfig?.metric
@@ -294,11 +294,19 @@ function BatchDetail({ id, admin, reloadList }) {
   const batch = detail.data?.batch
   const orders = { ...detail, data: detail.data?.orders, page, setPage }
   const picking = detail.data?.picking
+  const payments = detail.data?.payments
   return <Panel title={`Batch ${id.slice(-8)}`}>
     {detail.loading && <p role="status">Loading batch…</p>}
     {detail.error && <p role="alert">{detail.error}</p>}
     {batch && <>
       <p className="status-pill">{label(batch.status)}</p>
+      <p>{batch.customerCount} {batch.customerCount === 1 ? 'customer' : 'customers'} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</p>
+      {payments && <dl className="batch-payment">
+        <div><dt>Total payments collected</dt><dd>{money(payments.gatewayPaise + payments.walletPaise)}</dd></div>
+        <div><dt>Razorpay</dt><dd>{money(payments.gatewayPaise)}</dd></div>
+        <div><dt>Wallet</dt><dd>{money(payments.walletPaise)}</dd></div>
+      </dl>}
+      {payments && <p className="muted">Amounts before refunds and settlement credits.</p>}
       {batch.isHeld && <p className="notice">On hold · {label(batch.heldReason) || 'Awaiting another trip'}</p>}
       {admin && batch.status === 'OPEN' && <Action title="Lock batch early" path={path + '/trigger'} fields={[field('reason', 'Reason for locking')]} confirm="Lock this batch to new orders?" done={reload} />}
       {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={reload} />}
@@ -319,7 +327,8 @@ function PickingOrder({ order, path, preparing, reload }) {
       const unavailable = item.unavailableQuantity ?? 0
       const remaining = item.quantity - unavailable
       return <div className="ops-order-item" key={item.productId}>
-        <p><strong>{item.name} × {remaining}</strong>{unavailable > 0 && ` · ${unavailable} unavailable`}</p>
+        <p><strong>{item.name} × {item.quantity}</strong> · {money(item.pricePaise)} each · {money(item.pricePaise * item.quantity)}
+          {unavailable > 0 && <> · {unavailable} unavailable</>}</p>
         {canPack && remaining > 0 && <>
           <p className="muted">{item.packed ? 'Packed' : 'To pack'}</p>
           <Action title={item.packed ? 'Undo packed' : 'Mark packed'} method="PATCH" path={path + '/picking'}
@@ -432,17 +441,22 @@ function Stop({ stop, path, driver, live, serverNow, done }) {
     {driver && live && status === 'ARRIVED' && <Action title="Start waiting" path={path} method="PATCH" payload={() => ({ status: 'WAITING' })} done={done} />}
     {driver && live && ['ARRIVED', 'WAITING'].includes(status) && <Action title="Complete stop" path={path} method="PATCH" payload={() => ({ status: 'COMPLETED' })} confirm="Complete this pickup stop?" done={done} />}
     {driver && live && ['PLANNED', 'ARRIVED', 'WAITING'].includes(status) && <Action title="Report inaccessible" path={path + '/report-inaccessible'} confirm="Report this stop as inaccessible? Its remaining orders will be returned." done={done} />}
-    {open && <StopOrders path={path} status={status} canVerify={driver && atPickup && seconds > 0} />}
+    {open && <StopOrders path={path} status={status} driver={driver} canVerify={driver && atPickup && seconds > 0} />}
   </details>
 }
 
-function StopOrders({ path, status, canVerify }) {
+function StopOrders({ path, status, driver, canVerify }) {
   const [page, setPage] = useState(1)
   const resource = useResource(`${path}/orders?page=${page}`)
   const orders = { ...resource, page, setPage }
   React.useEffect(() => { resource.reload() }, [status, resource.reload])
   return <><List resource={orders} empty="No orders at this stop.">{order => <div>
     <strong>Order {recordId(order).slice(-8)} · {label(order.fulfilmentStatus)}</strong>
+    {driver && <div className="pickup-contact">
+      <strong>{order.customerName || 'Customer'}</strong>
+      <div className="muted">Customer ID <code>{order.customerId}</code></div>
+      {order.customerPhone && <a href={'tel:' + order.customerPhone}>{order.customerPhone}</a>}
+    </div>}
     <p>{order.items.map(item => `${item.name} × ${item.quantity}`).join(', ')}</p>
     {canVerify && order.fulfilmentStatus === 'AT_PICKUP_POINT' && <Action title="Verify pickup" path={path + '/verify-pickup'} fields={[
       field('code', 'Pickup code', { pattern: '[0-9]{6}', maxLength: 6, inputMode: 'numeric', autoComplete: 'off' })

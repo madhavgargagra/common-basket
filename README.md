@@ -32,7 +32,7 @@ The demo uses a customer, an admin, a warehouse manager, and a driver. Use dedic
 
 | Feature | Why it matters | How it works |
 | --- | --- | --- |
-| Socket.IO live updates | Customers can see the batch fill up and track order changes without reloading. | The API authenticates the socket and scopes events by user or pickup point. MongoDB change streams publish order and notification events. |
+| Socket.IO live updates | Shop stock, batch progress, order status, wallet activity, operations screens and notification pop-ups update without a page reload. | Authenticated sockets receive scoped change signals. The UI fetches current data through the API. |
 | Redis and BullMQ jobs | Reservation expiry, late-batch reminders, and queued refunds can run independently of a browser session. | BullMQ runs scheduled jobs backed by Redis. The database records pending work and the refund processor uses idempotency keys for retries. |
 
 ## Local setup
@@ -120,7 +120,7 @@ erDiagram
 ```
 
 1. **Identity and pickup assignment.** Express verifies a bcrypt-hashed password and issues a JWT with a rotating refresh cookie. MongoDB enforces unique active pincodes, so customer onboarding can assign exactly one pickup point.
-2. **Commerce and batching.** Reservation, wallet debit, payment confirmation and opening or locking a batch use MongoDB transactions. A Razorpay webhook is verified against the raw request body. The payment ID prevents replay from creating another paid order. If a second checkout quoted a zero delivery fee and another payment closes that batch first, the stale checkout is refunded and the customer starts a fresh checkout for the next batch.
+2. **Commerce and batching.** Reservations last up to five minutes. Reservation, optional wallet debit, payment confirmation and opening or locking a batch use MongoDB transactions. Count-based batch thresholds count each customer once. A Razorpay webhook is verified against the raw request body. The payment ID prevents replay from creating another paid order. If a second checkout quoted a zero delivery fee and another payment closes that batch first, the stale checkout is refunded and the customer starts a fresh checkout for the next batch.
 3. **Fulfilment.** Admin confirms accessibility. The trip planner finds nearby points using the geospatial index and orders the stops by nearest neighbour. The estimate uses straight-line distance. The driver opens a timed pickup window and records a collection with its order code.
 4. **Settlement.** Approved expenses are allocated once per eligible customer, in integer paise. When division leaves leftover paise, the earliest eligible customers receive one extra paise of the actual share until the total balances. The charged share stays within the delivery fee cap.
 5. **Advanced features.** Socket.IO broadcasts batch counts to customers at that pickup point and order changes to the individual customer. Redis and BullMQ run reservation expiry, wait notices and gateway refunds independently of the HTTP request.
@@ -171,13 +171,13 @@ Product creation takes `name`, `sku`, `categoryId`, and `pricePaise`, with optio
 
 Registration and login take `{phone, password}`. Staff creation requires a password alongside the staff fields. Change your password using `{currentPassword, newPassword}` at `POST /auth/password`. Sign in again after a password change.
 
-Checkout takes `{checkoutKey, items: [{productId, quantity}]}`. Generate a UUID for each new cart submission and reuse it when retrying that submission. Request gateway checkout with `{orderId}`. Status comes from the backend after payment verification.
+Checkout takes `{checkoutKey, useWallet, items: [{productId, quantity}]}`. Send the customer's wallet choice explicitly. Existing clients that omit `useWallet` keep automatic wallet credit. Generate a UUID for each new cart or wallet selection and reuse it when retrying that submission. Request gateway checkout with `{orderId}`. Status comes from the backend after payment verification.
 
-Trip planning takes `{warehouseId, driverId, anchorPickupPointId, plannedAt}` with an ISO timestamp. Preparation accepts `{status}` with `PREPARING` or `READY_FOR_TRIP`. An unavailable item takes `{orderId, productId, unavailableQuantity}`, where the quantity is cumulative for the item. At a stop, the driver sets `{status: "ARRIVED"}` and submits `{orderId, code}` to verify a collection. Mark the stop `COMPLETED` after all handovers or after the pickup window. Warehouse staff confirm physical returns with `POST /orders/:id/receive-return` to make the stock available again.
+Trip planning takes `{warehouseId, driverId, anchorPickupPointId, plannedAt}` with an ISO timestamp. Preparation accepts `{status}` with `PREPARING` or `READY_FOR_TRIP`. An unavailable item takes `{orderId, productId, unavailableQuantity}`, where the quantity is cumulative for the item. At a stop, the assigned driver can call customers with uncollected orders during active delivery. The driver sets `{status: "ARRIVED"}` and submits `{orderId, code}` to collect orders for that customer in the same batch with the matching code. Mark the stop `COMPLETED` after all handovers or after the pickup window. Warehouse staff confirm physical returns with `POST /orders/:id/receive-return` to make the stock available again.
 
 Submit an expense as multipart form data with `description`, `amountPaise`, `submissionKey` (UUID), and `receipt`. Review it with `{status: "APPROVED"}` or `{status: "REJECTED"}`. The admin can settle a completed trip once all expenses have been reviewed. Disputes take `{settlementId, message}`.
 
-Socket.IO uses `auth: {token}` on connection. Events are `batch:updated`, `order:updated`, and `notification:new`. After a disconnect, load current state from the API. Reconnect with a fresh access token on session refresh.
+Socket.IO uses `auth: {token}` on connection. Events include `batch:updated`, `order:updated`, `notification:new`, and `resource:changed`. On reconnect, the storefront reloads its open data and catches up with unread notices from the session.
 
 ## Verification
 

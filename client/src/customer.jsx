@@ -22,7 +22,9 @@ export function CartProvider({ scope, children }) {
     setEntries(previous => {
       const entry = previous.find(item => item.id === product.id)
       if (!entry && previous.length >= 30) return previous
-      const quantity = Math.max(0, Math.min(100, product.available, (entry?.quantity ?? 0) + amount))
+      const current = entry?.quantity ?? 0
+      const quantity = amount < 0 ? Math.max(0, current + amount) :
+        Math.max(current, Math.min(100, product.available, current + amount))
       if (!quantity) return previous.filter(item => item.id !== product.id)
       const next = { ...product, quantity }
       return entry ? previous.map(item => item.id === product.id ? next : item) : [...previous, next]
@@ -85,7 +87,7 @@ export function Address() {
 }
 
 export function Shop() {
-  const { session, live } = useSession()
+  const { session } = useSession()
   const { entries, change } = useCart()
   const [filters, setFilters] = useSearchParams()
   const search = filters.get('search') ?? ''
@@ -105,8 +107,6 @@ export function Shop() {
   const query = new URLSearchParams({ page: String(page), limit: '12', ...(search && { search }), ...(category && { categoryId: category }) })
   const products = useResource(servable ? '/products?' + query : null)
   const batch = useResource(servable ? '/batches/current' : null)
-  const reloadBatch = batch.reload
-  useEffect(() => { if (live?.type === 'batch') reloadBatch() }, [live, reloadBatch])
 
   return <div className="page inner-page">
     <div className="page-heading"><div><h1>Shop essentials</h1><p className="muted">{pickup.data?.pickupPoint?.name || 'Find stock at your local pickup point.'}</p></div>
@@ -199,9 +199,9 @@ function BatchProgress({ result }) {
   const metric = result.thresholdConfig?.metric
   const target = result.thresholdConfig?.value
   const points = result.batch
-  const progress = ({ CUSTOMERS: points?.customerCount, ORDERS: points?.orderCount, VALUE_PAISE: points?.totalPaise })[metric] ?? 0
+  const progress = (metric === 'VALUE_PAISE' ? points?.totalPaise : points?.customerCount) ?? 0
   if (!target) return null
-  const units = metric === 'CUSTOMERS' ? 'customers' : 'orders'
+  const units = 'customers'
   return <aside className="batch-progress">
     <div><strong>Next pickup batch</strong><span>{metric === 'VALUE_PAISE' ? `${money(progress)} of ${money(target)}` : `${progress} of ${target} ${units}`}</span></div>
     <progress aria-label="Progress toward the next pickup batch" value={Math.min(progress, target)} max={target} />
@@ -225,18 +225,25 @@ export function Cart() {
   const reorder = useLocation().state?.reorder
   const pickup = useResource(session.user.address ? '/pickup-points/me' : null)
   const history = useResource('/orders/my?limit=10')
+  const wallet = useResource('/wallet')
+  const productIds = entries.map(entry => entry.id).sort().join(',')
+  const stock = useResource(pickup.data?.pickupPoint && productIds ? '/products?limit=30&ids=' + encodeURIComponent(productIds) : null)
+  const stockById = new Map(stock.data?.items.map(product => [product.id, product]))
+  const basket = entries.map(entry => stock.data ? { ...entry, available: 0, ...stockById.get(entry.id) } : entry)
+  const shortStock = stock.data && basket.some(entry => entry.quantity > entry.available)
   const pending = history.data?.items.find(order => order.paymentStatus === 'PENDING')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [useWallet, setUseWallet] = useState(false)
   const checkout = useRef(null)
-  const subtotal = entries.reduce((total, entry) => total + entry.pricePaise * entry.quantity, 0)
+  const subtotal = basket.reduce((total, entry) => total + entry.pricePaise * entry.quantity, 0)
   async function reserve() {
     setBusy(true); setError('')
     const items = entries.map(entry => ({ productId: entry.id, quantity: entry.quantity }))
-    const signature = JSON.stringify(items)
+    const signature = JSON.stringify({ items, useWallet })
     if (checkout.current?.signature !== signature) checkout.current = { signature, checkoutKey: crypto.randomUUID() }
     try {
-      const order = await api('/orders', { method: 'POST', body: { checkoutKey: checkout.current.checkoutKey, items } })
+      const order = await api('/orders', { method: 'POST', body: { checkoutKey: checkout.current.checkoutKey, items, useWallet } })
       clear()
       navigate('/orders/' + order._id)
     } catch (failure) { setError(failure.message); history.reload() }
@@ -248,16 +255,23 @@ export function Cart() {
     {pending && <div className="notice banner"><span>You already have an unpaid reservation.</span><Link to={'/orders/' + pending._id}>Open reservation</Link></div>}
     {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
       : <div className="two-column"><ul className="panel item-list">
-        {entries.map(entry => <li key={entry.id}><div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span></div>
+        {basket.map(entry => <li key={entry.id}><div><strong>{entry.name}</strong><span className="muted">{money(entry.pricePaise)} each</span>
+          {stock.data && entry.quantity > entry.available && <span className="error">{entry.available ? `Only ${entry.available} available` : 'Out of stock'}</span>}</div>
           <Quantity product={entry} quantity={entry.quantity} change={change} /><strong>{money(entry.pricePaise * entry.quantity)}</strong></li>)}
       </ul><aside className="panel summary">
         <h2>Basket summary</h2>
         <dl><div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
-        <p className="muted">The order page shows the final delivery fee and any wallet credit before payment.</p>
+        <Feedback resource={wallet} loading="Checking wallet balance…" />
+        {wallet.data && <label className="wallet-choice">
+          <input type="checkbox" checked={useWallet} disabled={busy} onChange={event => setUseWallet(event.target.checked)} />
+          <span>Use wallet credit <small className="muted">({money(wallet.data.balancePaise)} available)</small></span>
+        </label>}
+        <p className="muted">Review your delivery fee and wallet credit before paying.</p>
         <Feedback resource={pickup} />
+        {pickup.data?.pickupPoint && <Feedback resource={stock} loading="Checking available stock…" />}
         {pickup.data && !pickup.data.pickupPoint && <Link to="/address">Choose a served address</Link>}
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !pickup.data?.pickupPoint}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
+        <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !stock.data || shortStock}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
       </aside></div>}
   </div>
 }
@@ -265,10 +279,8 @@ export function Cart() {
 export function OrderList() {
   const [page, setPage] = useState(1)
   const [held, setHeld] = useState(false)
-  const { live } = useSession()
   const orders = useResource(`/orders/my?limit=10&page=${page}${held ? '&held=true' : ''}`)
-  const { data, reload } = orders
-  useEffect(() => { if (live?.type === 'order') reload() }, [live, reload])
+  const { data } = orders
   useEffect(() => {
     if (data && page > 1 && (page - 1) * data.limit >= data.total) setPage(Math.max(1, Math.ceil(data.total / data.limit)))
   }, [data, page])
@@ -334,29 +346,11 @@ const walletLabels = {
 }
 
 export function Wallet() {
-  const { live, latestNotification } = useSession()
   const [transactionPage, setTransactionPage] = useState(1)
   const [settlementPage, setSettlementPage] = useState(1)
   const balance = useResource('/wallet')
   const transactions = useResource(`/wallet/transactions?limit=10&page=${transactionPage}`)
   const settlements = useResource(`/settlements/my?limit=5&page=${settlementPage}`)
-  const reloadBalance = balance.reload
-  const reloadTransactions = transactions.reload
-  const reloadSettlements = settlements.reload
-  useEffect(() => {
-    if (live?.type === 'order') {
-      reloadBalance()
-      reloadTransactions()
-    }
-  }, [live, reloadBalance, reloadTransactions])
-  useEffect(() => {
-    const type = latestNotification?.type
-    if (type === 'TRIP_SETTLED') {
-      reloadBalance()
-      reloadTransactions()
-    }
-    if (type === 'TRIP_SETTLED' || type?.startsWith('DISPUTE_')) reloadSettlements()
-  }, [latestNotification, reloadBalance, reloadTransactions, reloadSettlements])
 
   return <div className="page inner-page">
     <div className="page-heading"><h1>Wallet</h1><Link className="button button-outline" to="/shop">Shop essentials</Link></div>
@@ -364,7 +358,7 @@ export function Wallet() {
       <h2 id="wallet-balance-heading">Available credit</h2>
       <Feedback resource={balance} loading="Loading balance…" />
       {balance.data && <strong>{money(balance.data.balancePaise)}</strong>}
-      <p className="muted">Available credit is applied automatically at checkout.</p>
+      <p className="muted">Choose whether to use this credit at checkout.</p>
     </section>
     <div className="two-column wallet-grid">
       <section className="panel wallet-panel" aria-labelledby="wallet-activity-heading">
@@ -443,6 +437,13 @@ function OrderReference({ id }) {
 }
 
 const notificationTitles = {
+  BATCH_READY_FOR_TRIP: 'A packed batch is ready to plan',
+  DRIVER_TRIP_ASSIGNED: 'A pickup trip was assigned to you',
+  PICKUP_ARRIVED: 'Your driver has arrived at the pickup point',
+  ORDER_COLLECTED: 'Your pickup was confirmed',
+  EXPENSE_SUBMITTED: 'A trip expense is ready for review',
+  EXPENSE_APPROVED: 'Your trip expense was approved',
+  EXPENSE_REJECTED: 'Your trip expense was rejected',
   BATCH_LOCKED: 'A batch is ready for preparation',
   DRIVER_TRIP_DISPATCHED: 'Your assigned trip was dispatched',
   ORDER_PAID: 'Payment confirmed',
@@ -461,18 +462,36 @@ const notificationTitles = {
 }
 
 function notificationLink(item, role) {
-  if (item.type === 'BATCH_LOCKED' && ['ADMIN', 'WAREHOUSE_MANAGER'].includes(role)) {
+  if (item.batchId && ['ADMIN', 'WAREHOUSE_MANAGER'].includes(role)) {
     return [`/operations/batches${item.batchId ? `?batch=${item.batchId}` : ''}`, 'View batch']
   }
-  if (item.type === 'DRIVER_TRIP_DISPATCHED' && role === 'DELIVERY') {
+  if (item.tripId && ['ADMIN', 'DELIVERY'].includes(role)) {
     return [`/operations/trips${item.tripId ? `?trip=${item.tripId}` : ''}`, 'View trip']
   }
   if (role !== 'CUSTOMER') return ['/operations', 'View operations']
   return item.type === 'TRIP_SETTLED' || item.type.startsWith('DISPUTE_') ? ['/wallet', 'View delivery fees'] : ['/orders', 'View orders']
 }
 
+export function NotificationPopup() {
+  const { session, notifications, dismissNotification } = useSession()
+  const notice = notifications[0]
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => dismissNotification(notice.id), 12_000)
+    return () => clearTimeout(timer)
+  }, [notice, dismissNotification])
+  const [path, text] = notice && session ? notificationLink(notice, session.user.role) : []
+  return <aside className="notification-popup" aria-label="Live notifications">
+    <div role="status">{path && <strong>{notificationTitles[notice.type] ?? label(notice.type)}</strong>}</div>
+    {path && <div className="popup-actions">
+      <Link to={path} onClick={() => dismissNotification(notice.id)}>{text}</Link>
+      <button type="button" className="text-button" onClick={() => dismissNotification(notice.id)}>Dismiss</button>
+    </div>}
+  </aside>
+}
+
 export function Notifications() {
-  const { api, latestNotification, session } = useSession()
+  const { api, session } = useSession()
   const [page, setPage] = useState(1)
   const [unread, setUnread] = useState(false)
   const [pending, setPending] = useState(null)
@@ -480,9 +499,6 @@ export function Notifications() {
   const notifications = useResource(`/notifications?limit=10&page=${page}&unread=${unread}`)
   const { data, reload } = notifications
 
-  useEffect(() => {
-    if (latestNotification) reload()
-  }, [latestNotification, reload])
   useEffect(() => {
     window.addEventListener('focus', reload)
     return () => window.removeEventListener('focus', reload)
@@ -535,7 +551,7 @@ export function Notifications() {
 
 export function OrderDetail() {
   const { orderId } = useParams()
-  const { api, live } = useSession()
+  const { api } = useSession()
   const detail = useResource('/orders/' + orderId)
   const order = detail.data
   const reload = detail.reload
@@ -543,13 +559,7 @@ export function OrderDetail() {
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const [cancelOrderId, setCancelOrderId] = useState(null)
-  useEffect(() => {
-    if (live?.type === 'order' && live.data.id === orderId) reload()
-  }, [live, orderId, reload])
   const watchCancellation = order?.paymentStatus === 'PAID' && (order.isHeld || order.fulfilmentStatus === 'IN_OPEN_BATCH')
-  useEffect(() => {
-    if (watchCancellation && live?.type === 'batch') reload()
-  }, [watchCancellation, live, reload])
   useEffect(() => {
     if (watchCancellation) {
       const timer = setInterval(reload, 30_000)
@@ -580,7 +590,9 @@ export function OrderDetail() {
           <p className="muted">{label(order.fulfilmentStatus)}</p>
           {order.isHeld && <p className="notice">Your pickup is on hold. Check again for updates.</p>}
           {order.pickup?.plannedAt && <p>Planned pickup {dateTime(order.pickup.plannedAt)}</p>}
-          {order.pickupCode && <div className="notice"><strong>Pickup code</strong> <code>{order.pickupCode}</code></div>}
+          {order.pickupCode && <div className="notice"><strong>Pickup code</strong> <code>{order.pickupCode}</code>
+            <div>Orders in the same batch with this code can be collected together.</div>
+          </div>}
         </article>
         <ul className="panel item-list">{order.items.map(item => <li key={item.productId}><div><strong>{item.name}</strong><span className="muted">Quantity {item.quantity}</span></div><strong>{money(item.pricePaise * item.quantity)}</strong></li>)}</ul>
         {order.paymentStatus !== 'PENDING' && order.items.length > 0 && <Reorder key={orderId} orderId={orderId} />}

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { request } from './api'
-import { CartProvider, useCart, Shop, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications } from './customer'
+import { CartProvider, useCart, Shop, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
 import { SignedInOnly, SessionProvider, useSession } from './session'
 import { Account } from './account'
 import { Operations } from './operations'
@@ -26,6 +26,7 @@ function Layout() {
   const location = useLocation()
   const customer = session?.user.role === 'CUSTOMER'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
+  const showBasket = customer && count > 0 && /^\/shop(?:\/|$)/.test(location.pathname)
 
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
@@ -60,11 +61,18 @@ function Layout() {
         </div>
       </div>
     </header>
-    <main id="main-content" tabIndex="-1">
+    <main id="main-content" className={showBasket ? 'with-basket-dock' : undefined} tabIndex="-1">
       {signOutError && <p className="page" role="alert">{signOutError}</p>}
       <Outlet />
     </main>
     <footer className="site-footer"><div className="page footer-inner"><Brand /><span>Everyday essentials for the neighborhood.</span><Link to="/#how-it-works">How it works</Link></div></footer>
+    <NotificationPopup />
+    {showBasket && <div className="basket-dock">
+      <Link className="button button-dark basket-dock-link" to="/cart">
+        <span><span className="bag-icon" aria-hidden="true" /> {count} {count === 1 ? 'item' : 'items'}</span>
+        <strong>View basket <span aria-hidden="true">→</span></strong>
+      </Link>
+    </div>}
   </>
 }
 

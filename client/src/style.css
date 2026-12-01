@@ -109,6 +109,38 @@ input, select { width: 100%; min-height: 45px; padding: .62rem .7rem; background
 .error, [role="alert"] { color: #9b291f; }
 .feedback { margin: .75rem 0; }
 .notice { border-radius: 8px; padding: .7rem .8rem; background: var(--wash); color: #263f2d; margin: .3rem 0; }
+.notification-popup {
+  position: fixed; z-index: 20; inset: max(1rem, env(safe-area-inset-top)) 1rem auto auto;
+  width: min(22rem, calc(100% - 2rem)); pointer-events: none;
+}
+.notification-popup:has(strong) {
+  pointer-events: auto; padding: 1rem; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--white); box-shadow: 0 8px 30px #172a2029;
+}
+.popup-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1rem; margin-top: .55rem; }
+.with-basket-dock { padding-bottom: 4.5rem; }
+.basket-dock {
+  position: fixed; z-index: 9; inset: auto 0 calc(.8rem + env(safe-area-inset-bottom)) 0;
+  width: min(26rem, calc(100% - 2rem)); margin-inline: auto;
+}
+.basket-dock .basket-dock-link {
+  display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: .8rem 1rem;
+  box-shadow: 0 6px 24px #172a2045; border-radius: 12px; text-decoration: none;
+}
+.basket-dock-link > span { display: inline-flex; align-items: center; gap: .65rem; }
+.basket-dock-link strong { color: var(--lime); }
+@media (prefers-reduced-motion: no-preference) {
+  .basket-dock-link { animation: basket-rise 200ms ease-out; }
+  @keyframes basket-rise { from { opacity: 0; transform: translateY(.8rem); } }
+}
+.wallet-choice { display: flex; align-items: baseline; gap: .55rem; }
+.wallet-choice input { width: auto; accent-color: var(--green); }
+.batch-payment { margin-block: .85rem .35rem; }
+.batch-payment div { display: flex; justify-content: space-between; gap: .8rem; }
+.batch-payment div:first-child { font-weight: 700; }
+.batch-payment dd { margin: 0; }
+.pickup-contact { margin-top: .25rem; }
+.pickup-contact code { overflow-wrap: anywhere; }
 .banner { margin-bottom: 1rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; }
 .banner a { font-weight: 700; }
 .account-layout { max-width: 920px; display: grid; grid-template-columns: .8fr 1fr; margin-block: 3rem; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--white); }
