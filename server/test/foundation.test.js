@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
@@ -13,15 +13,27 @@ import { connectDatabase } from '../src/database.js'
 import { Batch, GatewayRefund, Inventory, InventoryAdjustment, Order, Trip, User } from '../src/models.js'
 import { expireOrder } from '../src/jobs.js'
 import { realtime } from '../src/realtime.js'
+import { createSmsState } from '../src/sms-state.js'
 
 const origin = 'http://localhost:5173'
 const password = 'fixture-password-12345'
-const gatewayToken = 'a'.repeat(64)
+const gatewayToken = randomBytes(32).toString('hex')
+const testRedis = process.env.SMS_TEST_REDIS_URL
+
+test('production SMS requires pilot opt-in and TLS Redis', () => {
+  const env = { NODE_ENV: 'production', MONGODB_URI: 'mongodb://localhost', JWT_SECRET: 'a'.repeat(32) }
+  const pilot = { ...env, SMS_GATEWAY_TOKEN: gatewayToken, SMS_OTP_TEST_NUMBERS: '+16505550103' }
+  assert.equal(loadConfig(env).SMS_PUBLIC_PILOT, false)
+  assert.throws(() => loadConfig(pilot), /SMS_PUBLIC_PILOT/)
+  assert.throws(() => loadConfig({ ...pilot, SMS_PUBLIC_PILOT: 'true', REDIS_URL: 'redis://localhost' }), /TLS Redis/)
+  assert.equal(loadConfig({ ...pilot, SMS_PUBLIC_PILOT: 'true', REDIS_URL: 'rediss://localhost' }).SMS_PUBLIC_PILOT, true)
+})
 
 test('password authentication and order lifecycle through trip settlement', { timeout: 120_000 }, async t => {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
-  let events
+  let events, smsState
   t.after(async () => {
+    smsState?.close()
     await events?.close()
     await mongoose.disconnect()
     await mongo.stop()
@@ -30,6 +42,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
     NODE_ENV: 'test', MONGODB_URI: mongo.getUri(), CLIENT_ORIGIN: origin,
     JWT_SECRET: 'access-test-secret'.repeat(3), SMS_GATEWAY_TOKEN: gatewayToken,
     SMS_OTP_TEST_NUMBERS: '+16505550101,+16505550103',
+    ...(testRedis && { SMS_PUBLIC_PILOT: 'true', REDIS_URL: testRedis }),
     RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret', RAZORPAY_KEY_ID: 'rzp_test_fixture'
   })
   await connectDatabase(config.MONGODB_URI)
@@ -37,8 +50,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await User.create({ phone: '+16505550105', role: 'CUSTOMER' })
 
   events = realtime(config)
+  smsState = createSmsState(config)
   const server = createServer(createApp(config, {
-    events,
+    events, smsState,
     gateway: { createOrder: async order => ({ id: 'order_' + order.id, amount: order.gatewayPaise, currency: 'INR' }) },
     receiptStore: async (_config, file, receiptId) => {
       assert.equal(file.mimetype, 'image/png')
@@ -62,8 +76,8 @@ test('password authentication and order lifecycle through trip settlement', { ti
       body: body && JSON.stringify(body)
     })
     const data = response.status === 204 ? null : await response.json()
-    assert.equal(response.status, expected, JSON.stringify(data))
-    return { data, cookie: response.headers.get('set-cookie')?.split(';')[0] }
+    if (expected !== undefined) assert.equal(response.status, expected, JSON.stringify(data))
+    return { status: response.status, data, cookie: response.headers.get('set-cookie')?.split(';')[0] }
   }
 
   const post = (path, expected, body, token) => call(path, expected, { method: 'POST', body, token })
@@ -97,7 +111,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const { data: challenge } = await post('/auth/sms/request', 202, smsBody)
   assert.deepEqual(Object.keys(challenge).sort(), ['challengeId', 'expiresAt'])
   await post('/auth/sms/request', 429, smsBody)
-  const { data: job } = await post(claimPath, 200, {}, gatewayToken)
+  const claims = await Promise.all(Array.from({ length: 2 }, () => post(claimPath, undefined, {}, gatewayToken)))
+  assert.deepEqual(claims.map(result => result.status).sort(), [200, 204])
+  const { data: job } = claims.find(result => result.status === 200)
   assert.equal(job.phone, smsBody.phone)
   assert.equal(job.jobId, challenge.challengeId)
   await post(claimPath, 204, {}, gatewayToken)
@@ -105,7 +121,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const code = job.message.match(/\b\d{6}\b/)[0]
   const check = { challengeId: job.jobId, code }
   await post('/auth/sms/verify', 401, { ...check, code: code === '000000' ? '000001' : '000000' })
-  const smsSession = await post('/auth/sms/verify', 200, check)
+  const verifications = await Promise.all(Array.from({ length: 2 }, () => post('/auth/sms/verify', undefined, check)))
+  assert.deepEqual(verifications.map(result => result.status).sort(), [200, 401])
+  const smsSession = verifications.find(result => result.status === 200)
   assert.equal(smsSession.data.user.id, customerRecord.id)
   await call('/auth/logout', 204, { method: 'POST', cookie: smsSession.cookie })
   await post('/auth/sms/verify', 401, check)

@@ -8,6 +8,7 @@ export function loadConfig(env = process.env) {
     CLIENT_ORIGIN: z.url().default('http://localhost:5173'),
     MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//),
     JWT_SECRET: z.string().min(32),
+    SMS_PUBLIC_PILOT: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
     SMS_GATEWAY_TOKEN: z.string().regex(/^(?:[a-f0-9]{64})?$/).default(''),
     SMS_OTP_TEST_NUMBERS: z.string().default('').transform(value => value.split(',').map(number => number.trim()).filter(Boolean))
       .pipe(z.array(phone).max(10)),
@@ -26,8 +27,11 @@ export function loadConfig(env = process.env) {
   if (Boolean(config.SMS_GATEWAY_TOKEN) !== Boolean(config.SMS_OTP_TEST_NUMBERS.length)) {
     throw new Error('Set both SMS_GATEWAY_TOKEN and SMS_OTP_TEST_NUMBERS, or leave both blank.')
   }
-  if (config.NODE_ENV === 'production' && config.SMS_GATEWAY_TOKEN) {
-    throw new Error('The phone SMS gateway can only run in the private demo environment.')
+  if (config.NODE_ENV === 'production' && config.SMS_GATEWAY_TOKEN && !config.SMS_PUBLIC_PILOT) {
+    throw new Error('Set SMS_PUBLIC_PILOT=true to enable hosted SMS sign-in.')
+  }
+  if (config.SMS_PUBLIC_PILOT && (!config.SMS_GATEWAY_TOKEN || !/^rediss:\/\//.test(config.REDIS_URL ?? ''))) {
+    throw new Error('Hosted SMS sign-in requires a gateway token, test numbers, and a TLS Redis URL.')
   }
   if (config.COOKIE_SAME_SITE === 'none' && config.NODE_ENV !== 'production') {
     throw new Error('SameSite=None requires a secure production cookie.')

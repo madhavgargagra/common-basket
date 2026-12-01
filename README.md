@@ -66,7 +66,7 @@ If you used the earlier SMS sign-in, rerun the admin seed to set a password on t
 
 ### Optional Android SMS demo
 
-The [Android gateway setup](android-gateway/README.md) explains how to run an Android phone as a private SMS sender through Tailscale. By default the demo uses password sign-in. Enabling the gateway adds an SMS sign-in option for registered customers on your test allowlist. Staff and admin accounts use passwords.
+The [Android gateway setup](android-gateway/README.md) covers the local Tailscale demo and the hosted SMS pilot. Password sign-in is available to all registered users. SMS sign-in is available only to registered customers on your test allowlist.
 
 ### Payments, jobs and receipts
 
@@ -81,7 +81,7 @@ The [Android gateway setup](android-gateway/README.md) explains how to run an An
 | Express web service | `server` | Install with `npm ci`, start with `npm start`, and use `/api/health` as the health check. Set `NODE_ENV=production` and use the port supplied by the host. |
 | Vite static site | `client` | Install with `npm ci`, build with `npm run build`, and publish `dist`. Set `VITE_API_URL` to the HTTPS backend origin without `/api`. |
 
-1. Set the backend’s `CLIENT_ORIGIN` to the exact HTTPS storefront origin. Configure the secrets listed in [the server environment example](server/.env.example) through the hosting dashboard. Use an isolated Atlas database and dedicated demo accounts. Keep `SMS_GATEWAY_TOKEN` and `SMS_OTP_TEST_NUMBERS` blank on the public deployment. The four-number SMS demo runs in the private environment.
+1. Set the backend’s `CLIENT_ORIGIN` to the exact HTTPS storefront origin. Configure the secrets listed in [the server environment example](server/.env.example) through the hosting dashboard. Leave the SMS settings at their defaults for password-only sign-in. To enable SMS for an allowlist of registered test customers, follow the [hosted pilot setup](android-gateway/README.md#hosted-pilot).
 2. Configure the frontend to serve `index.html` for direct visits to React routes such as `/orders/:orderId` and `/operations/trips`. Verify that built assets and the existing `/demo.html` load as files. [Vercel’s Vite deployment guide](https://vercel.com/docs/frameworks/frontend/vite#using-vite-to-make-spas)
 3. Prefer same-site HTTPS hosts for the frontend and backend. If the two hosts are on different sites, the refresh cookie requires `COOKIE_SAME_SITE=none` in production and a browser that permits that cookie. Verify sign-in again after a reload. Configure `TRUST_PROXY_HOPS` for the actual host proxy chain. Check both `/api/health` and Socket.IO on the deployed backend. [Render health checks](https://render.com/docs/health-checks) · [Render WebSocket support](https://render.com/docs/websocket)
 4. In Razorpay **Test Mode**, point the `payment.captured` webhook at `https://<backend-host>/api/payments/webhook`. Its signing secret must match `RAZORPAY_WEBHOOK_SECRET` on the backend. Place a small test order with a nonzero amount due, check that the webhook delivery returned `2xx`, and confirm the order shows **Paid** in the storefront. [Razorpay webhook setup](https://razorpay.com/docs/webhooks/setup-edit-payments/) · [Razorpay webhook testing](https://razorpay.com/docs/webhooks/validate-test/)

@@ -11,7 +11,7 @@ import { networkRoutes } from './network.js'
 import { orderRoutes, paymentWebhook } from './orders.js'
 import { settlementRoutes } from './settlement.js'
 
-export function createApp(config, { events = { batch: async () => {} }, gateway, receiptStore } = {}) {
+export function createApp(config, { events = { batch: async () => {} }, gateway, receiptStore, smsState } = {}) {
   const app = express()
   app.disable('x-powered-by')
   app.set('trust proxy', config.TRUST_PROXY_HOPS)
@@ -24,7 +24,7 @@ export function createApp(config, { events = { batch: async () => {} }, gateway,
     const ready = mongoose.connection.readyState === 1
     res.status(ready ? 200 : 503).json({ ready })
   })
-  app.use('/api/auth', authRoutes(config))
+  app.use('/api/auth', authRoutes(config, smsState))
   app.use('/api', catalogueRoutes(config))
   app.use('/api', orderRoutes(config, events, gateway))
   app.use('/api', fulfilmentRoutes(config))

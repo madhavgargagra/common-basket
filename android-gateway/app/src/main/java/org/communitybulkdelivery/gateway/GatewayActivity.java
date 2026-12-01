@@ -75,7 +75,7 @@ public class GatewayActivity extends Activity {
         url = new EditText(this);
         url.setSingleLine();
         url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        url.setHint("https://laptop.your-tailnet.ts.net");
+        url.setHint("https://common-basket-api.onrender.com");
         url.setContentDescription("Tailscale server URL");
         layout.addView(url);
         token = new EditText(this);
@@ -112,7 +112,7 @@ public class GatewayActivity extends Activity {
         try {
             running = new Connection(url.getText().toString().trim(), token.getText().toString().trim());
         } catch (IllegalArgumentException error) {
-            note("Enter the HTTPS Tailscale URL and the 64-character gateway token.");
+            note("Enter the Common Basket Render URL or a Tailscale HTTPS URL, and the 64-character gateway token.");
             return;
         }
         url.setEnabled(false);
@@ -146,13 +146,13 @@ public class GatewayActivity extends Activity {
                     }
                     if (job != null) sendSms(connection, job);
                     else if (status.getText().toString().startsWith("Connecting")) note("Connected. Waiting for requests.");
-                    main.postDelayed(poll, 3000);
+                    main.postDelayed(poll, connection.pollDelay);
                 });
             } catch (Exception error) {
                 main.post(() -> {
                     if (connection != running) return;
-                    note(error instanceof GatewayResponse ? error.getMessage() : "Cannot reach the server. Check Tailscale and the URL.");
-                    main.postDelayed(poll, 6000);
+                    note(error instanceof GatewayResponse ? error.getMessage() : "Cannot reach the server. Check the URL and network connection.");
+                    main.postDelayed(poll, connection.pollDelay * 2);
                 });
             }
         });
@@ -224,12 +224,14 @@ public class GatewayActivity extends Activity {
     private static final class Connection {
         private final String base;
         private final String token;
+        private final int pollDelay;
 
         Connection(String url, String token) {
             URI uri = URI.create(url);
             String host = uri.getHost();
             String path = uri.getPath();
-            if (!"https".equals(uri.getScheme()) || host == null || !host.endsWith(".ts.net")
+            boolean hosted = "common-basket-api.onrender.com".equals(host);
+            if (!"https".equals(uri.getScheme()) || host == null || (!hosted && !host.endsWith(".ts.net"))
                     || uri.getPort() != -1 || (path != null && !path.isEmpty() && !"/".equals(path))
                     || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
                     || !token.matches("[a-f0-9]{64}")) {
@@ -237,6 +239,7 @@ public class GatewayActivity extends Activity {
             }
             this.base = "https://" + host + "/api/auth/sms-gateway";
             this.token = token;
+            this.pollDelay = hosted ? 10_000 : 3000;
         }
 
         JSONObject post(String path, String body) throws Exception {

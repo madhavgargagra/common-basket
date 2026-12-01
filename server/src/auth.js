@@ -76,7 +76,7 @@ export const allow = (...roles) => (req, _res, next) => {
   next()
 }
 
-export function authRoutes(config) {
+export function authRoutes(config, smsState) {
   const router = Router()
   const loginLimit = limiter(15 * 60_000, 30)
   const cookie = { httpOnly: true, secure: config.NODE_ENV === 'production', sameSite: config.COOKIE_SAME_SITE, path: '/api/auth' }
@@ -96,7 +96,7 @@ export function authRoutes(config) {
   }
 
   router.get('/options', (_req, res) => res.json({ smsDemo: Boolean(config.SMS_GATEWAY_TOKEN) }))
-  if (config.SMS_GATEWAY_TOKEN) mountSmsDemo(router, config, createSession, limiter)
+  if (config.SMS_GATEWAY_TOKEN) mountSmsDemo(router, config, createSession, limiter, smsState)
 
   router.post('/register', limiter(15 * 60_000, 10), async (req, res) => {
     const { phone: phoneNumber, password: secret } = credentials.parse(req.body)
