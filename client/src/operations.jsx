@@ -362,11 +362,18 @@ function Trips({ admin }) {
   </>
 }
 
+function pickupInThirtyMinutes() {
+  const pickup = new Date(Date.now() + 30 * 60_000)
+  // datetime-local expects wall-clock time, while the API receives an ISO timestamp.
+  return new Date(pickup.getTime() - pickup.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
 function TripPlanner({ onPlan }) {
   const warehouses = useResource('/admin/warehouses?limit=100')
   const staff = useResource('/admin/staff?limit=100')
   const points = useResource('/admin/pickup-points?limit=100')
   const [warehouse, setWarehouse] = useState('')
+  const [plannedAt, setPlannedAt] = useState(pickupInThirtyMinutes)
   const matching = resource => (resource.data?.items ?? []).filter(item => item.active && item.warehouseId === warehouse)
   const exclusions = count => count ? ` ${count} ${count === 1 ? 'batch needs' : 'batches need'} accessibility review.` : ''
   return <Panel title="Plan a trip">
@@ -375,12 +382,14 @@ function TripPlanner({ onPlan }) {
       select('warehouseId', 'Warehouse', options((warehouses.data?.items ?? []).filter(item => item.active)), { value: warehouse, onChange: event => setWarehouse(event.target.value) }),
       select('driverId', 'Driver', options(matching(staff).filter(item => item.role === 'DELIVERY' && item.phone))),
       select('anchorPickupPointId', 'Anchor pickup point', options(matching(points))),
-      field('plannedAt', 'Planned time', { type: 'datetime-local' })
+      field('plannedAt', 'Planned time', { type: 'datetime-local', value: plannedAt, onChange: event => setPlannedAt(event.target.value) })
     ]} payload={data => ({ ...data, plannedAt: new Date(data.plannedAt).toISOString() })} done={result => {
       if (!result.trip) return 'No batches were available to plan.' + exclusions(result.excluded.length)
       onPlan(result.trip)
+      setPlannedAt(pickupInThirtyMinutes())
       return 'Trip planned.' + exclusions(result.excluded.length)
     }} />
+    <button type="button" className="text-button" onClick={() => setPlannedAt(pickupInThirtyMinutes())}>Set planned time to 30 minutes from now</button>
   </Panel>
 }
 

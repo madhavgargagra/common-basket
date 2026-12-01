@@ -311,11 +311,13 @@ test('password authentication and order lifecycle through trip settlement', { ti
   for (const pickup of [point, nextPoint]) {
     await patch('/admin/pickup-points/' + pickup._id + '/accessibility', 200, { status: 'ACCESSIBLE' }, admin)
   }
+  const plannedAt = new Date(Date.now() + 30 * 60_000).toISOString()
   const plan = (await post('/trips/plan', 201, {
     warehouseId: warehouse._id, anchorPickupPointId: point._id, driverId: driver.id,
-    plannedAt: new Date(Date.now() + 3600_000).toISOString()
+    plannedAt
   }, admin)).data
   assert.equal(plan.trip.stops.length, 2)
+  assert(plan.trip.stops.every(stop => stop.plannedAt === plannedAt))
   assert.deepEqual(plan.excluded, [String(blockedOrder.batchId)])
   assert.equal((await Order.findById(blockedOrder.id)).isHeld, true)
   const exceptions = (await call('/admin/exceptions?kind=held', 200, { token: admin })).data
