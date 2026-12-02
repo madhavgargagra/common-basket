@@ -45,6 +45,7 @@ function Layout() {
   const [signOutError, setSignOutError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
+  const showHeader = !/^\/(?:sign-in|register)\/*$/i.test(location.pathname)
   const customer = session?.user.role === 'CUSTOMER'
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
@@ -63,7 +64,7 @@ function Layout() {
 
   return <>
     <a className="skip" href="#main-content">Skip to content</a>
-    <header className={headerClass}>
+    {showHeader && <header className={headerClass}>
       <div className="header-inner">
         <Brand />
         <nav aria-label="Main navigation" className="main-nav">
@@ -89,7 +90,7 @@ function Layout() {
           {(!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
         </div>
       </div>
-    </header>
+    </header>}
     <main id="main-content" className={showBasket ? 'with-basket-dock' : undefined} tabIndex="-1">
       {signOutError && <p className="page" role="alert">{signOutError}</p>}
       <Outlet />
