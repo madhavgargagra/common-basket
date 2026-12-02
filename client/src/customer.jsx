@@ -60,7 +60,7 @@ function Quantity({ product, quantity, change, compact = false }) {
   </div> : <button type="button" className={compact ? 'card-add' : 'button button-dark'} disabled={!product.available}
     aria-label={product.available ? `Add ${product.name} to basket` : `${product.name} is out of stock`}
     onClick={() => change(product, 1)}>
-    {compact ? <span className="bag-icon" aria-hidden="true" /> : product.available ? 'Add to basket' : 'Out of stock'}
+    {product.available ? (compact ? 'Add to Basket' : 'Add to basket') : 'Out of stock'}
   </button>
 }
 
