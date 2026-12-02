@@ -5,7 +5,7 @@ import { HttpError, id, name, password, phone, pincode } from './http.js'
 import { Audit, Batch, Dispute, Order, PickupPoint, Trip, User, Warehouse } from './models.js'
 
 const addressLine = z.string().trim().min(1).max(250)
-const address = z.strictObject({ line: addressLine, area: name, city: name, pincode })
+const address = z.strictObject({ line: addressLine, area: name, city: name, pincode, landmark: z.string().trim().max(120).optional() })
 const warehouse = z.strictObject({ name, address: addressLine, active: z.boolean().optional() })
 const money = z.number().int().min(0).max(100_000_000)
 const pickupPoint = z.strictObject({

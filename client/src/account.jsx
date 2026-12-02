@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { request } from './api'
 import { useSession } from './session'
 
 export function Account() {
@@ -7,10 +8,24 @@ export function Account() {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
+
+  async function signOut() {
+    setSignOutError('')
+    setSigningOut(true)
+    try {
+      await request('/auth/logout', { method: 'POST' })
+      window.location.replace('/')
+    } catch (failure) {
+      setSignOutError(failure.message)
+      setSigningOut(false)
+    }
+  }
 
   async function changePassword(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || signingOut) return
     const { currentPassword, newPassword, confirmation } = Object.fromEntries(new FormData(event.currentTarget))
     setError('')
     if (newPassword !== confirmation) { setError('The new passwords do not match.'); return }
@@ -25,7 +40,13 @@ export function Account() {
   }
 
   return <div className="page inner-page form-page">
-    <h1>Account</h1>
+    <div className="page-heading">
+      <h1>Account</h1>
+      <button type="button" className="button button-outline" onClick={signOut} disabled={busy || signingOut}>
+        {signingOut ? 'Signing out…' : 'Sign out'}
+      </button>
+    </div>
+    {signOutError && <p role="alert" className="error">{signOutError}</p>}
     <section className="panel" aria-labelledby="password-heading">
       <h2 id="password-heading">Change password</h2>
       <p className="muted">After changing your password, sign in again with the new one.</p>
@@ -35,7 +56,7 @@ export function Account() {
         <p id="password-length" className="muted field-note">Use at least 12 characters.</p>
         <label>Confirm new password<input name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={72} required /></label>
         {error && <p role="alert" className="error">{error}</p>}
-        <button className="button button-dark" disabled={busy}>{busy ? 'Changing password…' : 'Change password'}</button>
+        <button className="button button-dark" disabled={busy || signingOut}>{busy ? 'Changing password…' : 'Change password'}</button>
       </form>
     </section>
   </div>

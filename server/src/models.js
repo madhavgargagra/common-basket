@@ -9,6 +9,7 @@ const address = new Schema({
   line: { type: String, required: true },
   area: { type: String, required: true },
   city: { type: String, required: true },
+  landmark: { type: String, trim: true, maxlength: 120 },
   pincode: { type: String, required: true, match: /^\d{6}$/ }
 }, { _id: false })
 

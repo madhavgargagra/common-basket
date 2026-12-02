@@ -64,6 +64,18 @@ function Quantity({ product, quantity, change, compact = false }) {
   </button>
 }
 
+export function PickupAddressFields({ address }) {
+  return <>
+    <label>Address line<input name="line" defaultValue={address?.line} autoComplete="address-line1" maxLength={250} required /></label>
+    <div className="form-row">
+      <label>Area<input name="area" defaultValue={address?.area} autoComplete="address-level3" maxLength={120} required /></label>
+      <label>City<input name="city" defaultValue={address?.city} autoComplete="address-level2" maxLength={120} required /></label>
+    </div>
+    <label>Landmark (optional)<input name="landmark" defaultValue={address?.landmark} maxLength={120} /></label>
+    <label>Pincode<input name="pincode" defaultValue={address?.pincode} autoComplete="postal-code" maxLength={6} inputMode="numeric" pattern="[0-9]{6}" required /></label>
+  </>
+}
+
 export function Address() {
   const { api, session, updateUser } = useSession()
   const navigate = useNavigate()

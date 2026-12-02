@@ -143,6 +143,9 @@ export function SignedInOnly({ customerOnly = false }) {
   if (session === undefined) return <SessionCheck />
   if (!session) return <Navigate to="/sign-in" state={{ from: location.pathname + location.search }} replace />
   if (customerOnly && session.user.role !== 'CUSTOMER') return <Navigate to="/operations" replace />
+  if (customerOnly && !session.user.name?.trim() && !/^\/(profile|address)\/?$/i.test(location.pathname)) {
+    return <Navigate to="/profile" state={{ from: location.pathname + location.search }} replace />
+  }
   return <Outlet />
 }
 
