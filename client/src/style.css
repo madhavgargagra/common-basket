@@ -155,6 +155,60 @@ input { width: 100%; min-height: 45px; padding: .62rem .7rem; background: var(--
 .account-panel .text-button { margin-top: .8rem; }
 .account-switch { margin: 1rem 0 0; }
 .account-switch a { font-weight: 700; }
+.account-page { display: grid; align-content: start; gap: 1rem; max-width: 900px; }
+.account-page-guest { max-width: 620px; }
+.account-identity {
+  display: flex; align-items: center; gap: clamp(.75rem, 3vw, 1.35rem); min-width: 0;
+  padding: clamp(1rem, 4vw, 1.85rem); border-radius: 1.15rem;
+  background: linear-gradient(120deg, var(--green-dark), var(--green));
+  color: var(--cream); overflow-wrap: anywhere;
+}
+.account-identity h1 { margin: 0 0 .25rem; font-size: clamp(1.8rem, 4vw, 2.7rem); }
+.account-identity p { margin: 0; font-weight: 700; }
+.account-identity .account-phone { color: var(--wash); font-size: .875rem; font-weight: 400; }
+.account-avatar {
+  display: grid; place-items: center; flex: none; width: clamp(52px, 13vw, 72px); aspect-ratio: 1;
+  border-radius: 50%; background: var(--wash); color: var(--green-dark);
+}
+.account-avatar svg { width: 54%; height: 54%; }
+.account-guest { display: flex; flex-wrap: wrap; gap: .65rem; }
+.account-guest .button { flex: 1 1 10rem; }
+.account-shortcuts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: clamp(.45rem, 2vw, .8rem); }
+.account-shortcut {
+  display: grid; align-content: center; justify-items: center; gap: .4rem; min-height: 88px;
+  padding: .65rem .25rem; border: 1px solid var(--line); border-radius: .85rem;
+  background: var(--surface); color: var(--green-dark); font-weight: 700; text-align: center; text-decoration: none;
+}
+.account-action-icon { display: grid; place-items: center; width: 36px; aspect-ratio: 1; border-radius: .6rem; background: var(--wash); color: var(--green-dark); }
+.account-shortcut:last-child .account-action-icon { background: var(--warm-wash); }
+.account-settings, .account-signout { border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); }
+.account-settings h2 { margin: 0; padding: .85rem 1rem; }
+.account-settings > :not(h2) { border-top: 1px solid var(--line); }
+.account-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .65rem;
+  width: 100%; min-height: 58px; padding: .65rem 1rem; border: 0; color: var(--ink);
+  background: transparent; font: inherit; font-weight: 700; text-align: start; text-decoration: none;
+}
+.account-row small { display: block; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.account-shortcut:hover, .account-row:hover:not(:disabled) { background: var(--wash); }
+.account-row:focus-visible { outline-offset: -3px; }
+.account-chevron { width: .48rem; height: .48rem; margin-inline-end: .2rem; border: solid var(--green); border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); }
+.account-password > summary { cursor: pointer; list-style: none; border-radius: 0 0 .85rem .85rem; }
+.account-password > summary::-webkit-details-marker { display: none; }
+.account-password[open] .account-chevron { transform: rotate(135deg); }
+.account-password form { padding: .45rem 1rem 1rem; }
+.account-signout .account-row { border-radius: .85rem; }
+.account-signout .account-action-icon { background: var(--warm-wash); }
+.account-signout .error { margin: 0; padding: 0 1rem .7rem; }
+@media (min-width: 800px) {
+  .account-page:not(.account-page-guest) {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+  }
+  .account-identity { grid-column: 1 / -1; }
+  .account-settings { grid-column: 2; grid-row: 2 / span 2; }
+}
 .field-note { font-size: .875rem; }
 
 .shop-tools { display: grid; align-items: start; gap: .75rem; margin-bottom: 1rem; }
@@ -251,9 +305,7 @@ input { width: 100%; min-height: 45px; padding: .62rem .7rem; background: var(--
 .pickup-address { display: block; }
 .basket-address { margin-bottom: .85rem; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .65rem 1rem; }
 .basket-address > div { flex: 1 1 15rem; min-width: 0; overflow-wrap: anywhere; }
-.basket-address p, .profile-details dd { margin: 0; }
-.profile-details { display: grid; gap: .65rem; margin: 0; overflow-wrap: anywhere; }
-.profile-details dt { font-weight: 700; }
+.basket-address p { margin: 0; }
 @media (min-width: 850px) {
   .basket-layout .basket-summary { position: sticky; top: 1rem; }
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { request } from './api'
+import { label, request } from './api'
+import { HeartIcon, NavIcon } from './icons'
 import { SessionCheck, useSession } from './session'
 
 function useSignOut() {
@@ -24,17 +25,39 @@ export function Account() {
   if (session === undefined) return <SessionCheck />
   if (session) return <SignedInAccount />
 
-  return <div className="page inner-page form-page">
-    <h1>Account</h1>
-    <section className="panel">
+  return <div className="page inner-page account-page account-page-guest">
+    <div className="account-identity">
+      <span className="account-avatar"><NavIcon icon="account" /></span>
+      <h1>Account</h1>
+    </div>
+    <section className="account-guest panel">
       <Link className="button button-dark" to="/sign-in" state={{ from: '/account' }}>Sign in</Link>
+      <Link className="button button-outline" to="/register" state={{ from: '/account' }}>Create an account</Link>
     </section>
   </div>
 }
 
+function AccountShortcut({ to, children, icon }) {
+  return <Link className="account-shortcut" to={to}>
+    <span className="account-action-icon">{icon}</span>
+    <span>{children}</span>
+  </Link>
+}
+
+function AccountRow({ to, state, icon, children, detail }) {
+  return <Link className="account-row" to={to} state={state}>
+    <span className="account-action-icon"><NavIcon icon={icon} /></span>
+    <span>{children}{detail && <small>{detail}</small>}</span>
+    <span className="account-chevron" aria-hidden="true" />
+  </Link>
+}
+
 function SignedInAccount() {
   const { api, clearSession, session } = useSession()
-  const { name, phone } = session.user
+  const { name, phone, role, address } = session.user
+  const customer = role === 'CUSTOMER'
+  const driver = role === 'DELIVERY'
+  const pickupArea = address ? [address.area, address.city, address.pincode].filter(Boolean).join(' · ') : 'Add an address'
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -56,38 +79,50 @@ function SignedInAccount() {
     finally { setBusy(false) }
   }
 
-  return <div className="page inner-page form-page">
-    <h1><span className="large-screen-only">Profile</span><span className="small-screen-only">Account</span></h1>
-    <section className="panel large-screen-only" aria-labelledby="profile-details-heading">
-      <h2 id="profile-details-heading">Account details</h2>
-      <dl className="profile-details">
-        {name && <div><dt>Full name</dt><dd>{name}</dd></div>}
-        <div><dt>Phone number</dt><dd>{phone}</dd></div>
-      </dl>
+  return <div className="page inner-page account-page">
+    <div className="account-identity">
+      <span className="account-avatar"><NavIcon icon="account" /></span>
+      <div>
+        <h1>Account</h1>
+        <p>{[name, !customer && label(role)].filter(Boolean).join(' · ') || phone}</p>
+        {(name || !customer) && <p className="account-phone">{phone}</p>}
+      </div>
+    </div>
+    <nav className="account-shortcuts" aria-label={customer ? 'Shopping shortcuts' : 'Work shortcut'}>
+      {customer ? <>
+        <AccountShortcut to="/orders" icon={<NavIcon icon="orders" />}>Orders</AccountShortcut>
+        <AccountShortcut to="/wallet" icon={<NavIcon icon="wallet" />}>Wallet</AccountShortcut>
+        <AccountShortcut to="/wishlist" icon={<HeartIcon />}>Wishlist</AccountShortcut>
+      </> : <AccountShortcut to="/operations" icon={<NavIcon icon={driver ? 'trips' : 'operations'} />}>
+        {driver ? 'Trips' : 'Operations'}
+      </AccountShortcut>}
+    </nav>
+    <section className="account-settings" aria-labelledby="account-settings-heading">
+      <h2 id="account-settings-heading">Settings</h2>
+      {customer && <AccountRow to="/address" state={{ returnToAccount: true }} icon="pin" detail={pickupArea}>Pickup address</AccountRow>}
+      <AccountRow to="/notifications" icon="notifications">Notifications</AccountRow>
+      <details className="account-password">
+        <summary className="account-row">
+          <span className="account-action-icon"><NavIcon icon="lock" /></span>
+          <span>Change password</span>
+          <span className="account-chevron" aria-hidden="true" />
+        </summary>
+        <form className="stack" onSubmit={changePassword} aria-label="Change password">
+          <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required /></label>
+          <label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={72} aria-describedby="password-length" required /></label>
+          <p id="password-length" className="muted field-note">Use at least 12 characters.</p>
+          <label>Confirm new password<input name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={72} required /></label>
+          {error && <p role="alert" className="error">{error}</p>}
+          <button className="button button-dark" disabled={busy || signingOut}>{busy ? 'Changing password…' : 'Change password'}</button>
+        </form>
+      </details>
     </section>
-    <section className="panel" aria-labelledby="password-heading">
-      <h2 id="password-heading">Change password</h2>
-      <p className="muted">After changing your password, sign in again with the new one.</p>
-      <form className="stack" onSubmit={changePassword}>
-        <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required /></label>
-        <label>New password<input name="newPassword" type="password" autoComplete="new-password" minLength={12} maxLength={72} aria-describedby="password-length" required /></label>
-        <p id="password-length" className="muted field-note">Use at least 12 characters.</p>
-        <label>Confirm new password<input name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={72} required /></label>
-        {error && <p role="alert" className="error">{error}</p>}
-        <button className="button button-dark" disabled={busy || signingOut}>{busy ? 'Changing password…' : 'Change password'}</button>
-      </form>
-    </section>
-    {session.user.role === 'CUSTOMER' && <section className="panel small-screen-only" aria-labelledby="account-address-heading">
-      <h2 id="account-address-heading">Pickup address</h2>
-      <Link className="button button-outline" to="/address" state={{ returnToAccount: true }}>
-        {session.user.address ? 'Change address' : 'Add address'}
-      </Link>
-    </section>}
-    <section className="panel">
-      {signOutError && <p role="alert" className="error">{signOutError}</p>}
-      <button type="button" className="button button-outline" onClick={signOut} disabled={busy || signingOut}>
-        {signingOut ? 'Signing out…' : 'Sign out'}
+    <div className="account-signout">
+      <button type="button" className="account-row" onClick={signOut} disabled={busy || signingOut}>
+        <span className="account-action-icon"><NavIcon icon="logout" /></span>
+        <span>{signingOut ? 'Signing out…' : 'Sign out'}</span>
       </button>
-    </section>
+      {signOutError && <p role="alert" className="error">{signOutError}</p>}
+    </div>
   </div>
 }

@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { request } from './api'
-import { CartProvider, FavouritesProvider, HeartIcon, useCart, Shop, Wishlist, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
+import { CartProvider, FavouritesProvider, useCart, Shop, Wishlist, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
 import { SignedInOnly, SessionProvider, useSession } from './session'
 import { Account } from './account'
+import { HeartIcon, NavIcon } from './icons'
 import { Operations } from './operations'
 import './style.css'
 
@@ -12,22 +13,6 @@ function Brand() {
   return <Link to="/" className="brand">
     <img src="/brand/baskit.svg" alt="Baskit" width="135" height="38" />
   </Link>
-}
-
-const navIcons = {
-  shop: 'M4 8h16l-1 13H5L4 8Zm4 1V7a4 4 0 0 1 8 0v2',
-  orders: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3Zm3 5h6m-6 4h6',
-  wallet: 'M19 8V5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14v-4m0-9H5a2 2 0 0 1-2-2m13 5h5v6h-5a3 3 0 0 1 0-6Zm0 3h.01',
-  trips: 'M3 5h12v13H3V5Zm12 5h3l3 4v4h-6M6 18a2 2 0 1 0 4 0m6 0a2 2 0 1 0 4 0',
-  operations: 'M4 4h6v6H4zm10 0h6v6h-6zm0 10h6v6h-6zM4 14h6v6H4z',
-  notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
-  account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-12 14v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2'
-}
-
-function NavIcon({ icon, className }) {
-  return <svg className={className} aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
-    <path d={navIcons[icon]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
 }
 
 function NavigationLink({ to, icon, children, className }) {
