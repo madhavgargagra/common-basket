@@ -20,7 +20,7 @@ const navIcons = {
   wallet: 'M19 8V5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14v-4m0-9H5a2 2 0 0 1-2-2m13 5h5v6h-5a3 3 0 0 1 0-6Zm0 3h.01',
   trips: 'M3 5h12v13H3V5Zm12 5h3l3 4v4h-6M6 18a2 2 0 1 0 4 0m6 0a2 2 0 1 0 4 0',
   operations: 'M4 4h6v6H4zm10 0h6v6h-6zm0 10h6v6h-6zM4 14h6v6H4z',
-  alerts: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
+  notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0',
   account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-12 14v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2'
 }
 
@@ -82,7 +82,7 @@ function Layout() {
             ? <NavigationLink to="/operations" icon={driver ? 'trips' : 'operations'}>{driver ? 'Trips' : 'Operations'}</NavigationLink>
             : <Link to="/#how-it-works">How it works</Link>}
           {customer && <NavigationLink to="/wallet" icon="wallet">Wallet</NavigationLink>}
-          {session && <NavigationLink className={customer ? 'small-screen-only' : undefined} to="/notifications" icon="alerts">Alerts</NavigationLink>}
+          {session && <NavigationLink className={customer ? 'small-screen-only' : undefined} to="/notifications" icon="notifications">Notifications</NavigationLink>}
           {session && <NavigationLink className={customer ? 'small-screen-only' : undefined} to="/account" icon="account">
             {!customer && <span className="large-screen-only">Profile</span>}
             <span className="small-screen-only">Account</span>
@@ -91,7 +91,7 @@ function Layout() {
         {customer && <nav className="header-actions customer-actions large-screen-only" aria-label="Customer actions">
           <NavLink to="/account" aria-label="Profile"><NavIcon icon="account" /></NavLink>
           <BasketIconLink count={count} />
-          <NavLink to="/notifications" aria-label="Notifications"><NavIcon icon="alerts" /></NavLink>
+          <NavLink to="/notifications" aria-label="Notifications"><NavIcon icon="notifications" /></NavLink>
         </nav>}
         {customer && <div className="header-actions customer-actions small-screen-only"><BasketIconLink count={count} /></div>}
         {!session && <div className="header-actions">
