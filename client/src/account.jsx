@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { request } from './api'
-import { useSession } from './session'
+import { SessionCheck, useSession } from './session'
 
 function useSignOut() {
   const [signingOut, setSigningOut] = useState(false)
@@ -20,6 +20,19 @@ function useSignOut() {
 }
 
 export function Account() {
+  const { session } = useSession()
+  if (session === undefined) return <SessionCheck />
+  if (session) return <SignedInAccount />
+
+  return <div className="page inner-page form-page">
+    <h1>Account</h1>
+    <section className="panel">
+      <Link className="button button-dark" to="/sign-in" state={{ from: '/account' }}>Sign in</Link>
+    </section>
+  </div>
+}
+
+function SignedInAccount() {
   const { api, clearSession, session } = useSession()
   const { name, phone } = session.user
   const navigate = useNavigate()

@@ -95,7 +95,7 @@ function Layout() {
         </nav>}
         {customer && <div className="header-actions customer-actions small-screen-only"><BasketIconLink count={count} /></div>}
         {!session && <div className="header-actions">
-          <Link to="/sign-in" className="sign-in-link">Sign in</Link>
+          <NavLink to="/account">Account</NavLink>
           {!signInPage && <Link to="/cart" className="button button-dark cart-link" aria-label="Basket, 0 items"><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">0</span></Link>}
         </div>}
       </div>
@@ -207,9 +207,9 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><SessionProvid
     <Route index element={<Home />} />
     <Route path="sign-in" element={<AuthPage key="sign-in" />} />
     <Route path="register" element={<AuthPage key="register" register />} />
+    <Route path="account" element={<Account />} />
     <Route path="operations/:section?" element={<Operations />} />
     <Route element={<SignedInOnly />}>
-      <Route path="account" element={<Account />} />
       <Route path="notifications" element={<Notifications />} />
     </Route>
     <Route element={<SignedInOnly customerOnly />}>
