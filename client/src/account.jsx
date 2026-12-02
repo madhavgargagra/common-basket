@@ -3,12 +3,7 @@ import { useNavigate } from 'react-router'
 import { request } from './api'
 import { useSession } from './session'
 
-export function Account() {
-  const { api, clearSession, session } = useSession()
-  const { name, phone } = session.user
-  const navigate = useNavigate()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+export function useSignOut() {
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState('')
 
@@ -21,6 +16,16 @@ export function Account() {
     } catch (failure) { setSignOutError(failure.message) }
     finally { setSigningOut(false) }
   }
+  return { signOut, signingOut, signOutError, setSignOutError }
+}
+
+export function Account() {
+  const { api, clearSession, session } = useSession()
+  const { name, phone } = session.user
+  const navigate = useNavigate()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const { signOut, signingOut, signOutError } = useSignOut()
 
   async function changePassword(event) {
     event.preventDefault()
@@ -39,8 +44,8 @@ export function Account() {
   }
 
   return <div className="page inner-page form-page">
-    <h1>Profile</h1>
-    <section className="panel" aria-labelledby="profile-details-heading">
+    <h1><span className="large-screen-only">Profile</span><span className="small-screen-only">Account</span></h1>
+    <section className="panel large-screen-only" aria-labelledby="profile-details-heading">
       <h2 id="profile-details-heading">Account details</h2>
       <dl className="profile-details">
         {name && <div><dt>Full name</dt><dd>{name}</dd></div>}
@@ -59,7 +64,7 @@ export function Account() {
         <button className="button button-dark" disabled={busy || signingOut}>{busy ? 'Changing password…' : 'Change password'}</button>
       </form>
     </section>
-    <section className="panel">
+    <section className="panel large-screen-only">
       {signOutError && <p role="alert" className="error">{signOutError}</p>}
       <button type="button" className="button button-outline" onClick={signOut} disabled={busy || signingOut}>
         {signingOut ? 'Signing out…' : 'Sign out'}

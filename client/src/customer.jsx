@@ -321,7 +321,7 @@ export function Cart() {
   }
   return <div className="page inner-page">
     <div className="page-heading"><div><h1>Your basket</h1><p className="muted">Review your items before you reserve stock.</p></div><Link className="button button-outline" to="/shop">Continue shopping</Link></div>
-    <section className="panel basket-address" aria-labelledby="basket-address-heading">
+    <section className="panel basket-address large-screen-only" aria-labelledby="basket-address-heading">
       <div>
         <h2 id="basket-address-heading">Address for pickup matching</h2>
         {address ? <>
@@ -356,8 +356,8 @@ export function Cart() {
           <div><dt>Estimated delivery fee</dt><dd>{Number.isFinite(feeCap) ? `Up to ${money(feeCap)}` : 'Shown after reservation'}</dd></div>
           <div><dt>Estimated wallet credit</dt><dd>{useWallet && !estimateKnown ? 'Shown after reservation' : estimatedWallet ? '−' + money(estimatedWallet) : 'Not applied'}</dd></div>
           <div><dt>Pickup point</dt><dd>{pickupPoint ? <>
-            {pickupPoint.name}{pickupPoint.address && <><br /><small>{pickupPoint.address}</small></>}
-          </> : pickup.loading ? 'Checking…' : 'Unavailable'}</dd></div>
+            {pickupPoint.name}{pickupPoint.address && <small className="pickup-address large-screen-only">{pickupPoint.address}</small>}
+          </> : <><span className="small-screen-only">Checking…</span><span className="large-screen-only">{pickup.loading ? 'Checking…' : 'Unavailable'}</span></>}</dd></div>
         </dl>
         <Feedback resource={wallet} loading="Checking wallet balance…" />
         {wallet.data && <label className="wallet-choice">
@@ -367,7 +367,10 @@ export function Cart() {
         <p className="muted field-note">The delivery fee can be lower if you’ve already paid it for this batch. You’ll review the exact total before paying.</p>
         <Feedback resource={pickup} />
         {pickup.data?.pickupPoint && <Feedback resource={stock} loading="Checking available stock…" />}
-        {pickup.data && !pickupPoint && <p className="error">Change your address to a served PIN code to place this order.</p>}
+        {pickup.data && !pickupPoint && <>
+          <p className="error large-screen-only">Change your address to a served PIN code to place this order.</p>
+          <Link className="small-screen-only" to="/address">Choose a served address</Link>
+        </>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="checkout-next">
           <div><span>Estimated amount due</span><strong className="checkout-amount">{estimatedDue === null ? 'Shown after reservation' : `Up to ${money(estimatedDue)}`}</strong></div>
