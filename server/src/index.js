@@ -16,7 +16,7 @@ try {
   smsState = createSmsState(config)
   const server = createServer(createApp(config, { events, smsState }))
   events.attach(server)
-  const stopJobs = await startJobs(config)
+  const stopJobs = startJobs(config)
   events.startStreams()
   async function shutdown() {
     smsState?.close()

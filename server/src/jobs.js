@@ -31,7 +31,7 @@ async function notifyWaitingCustomers() {
   }
 }
 
-export async function startJobs(config) {
+export function startJobs(config) {
   if (!config.REDIS_URL) {
     console.info('Redis URL is missing. Background jobs are disabled.')
     return
@@ -42,7 +42,7 @@ export async function startJobs(config) {
     attempts: 4, backoff: { type: 'exponential', delay: 2000 }, removeOnComplete: 100, removeOnFail: 100
   } })
   const gateway = paymentGateway(config)
-  const worker = new Worker(queueName, async job => {
+  const processJob = async job => {
     if (job.name === 'expire-reservations') {
       const overdue = Order.find({ paymentStatus: 'PENDING', expiresAt: { $lte: new Date() } }).select('_id').cursor()
       for await (const order of overdue) await expireOrder(order.id)
@@ -57,19 +57,47 @@ export async function startJobs(config) {
         })
       }
     }
-  }, { connection, concurrency: 3 })
-  const report = error => console.error(JSON.stringify({ event: 'queue_error', type: error.name }))
+  }
+  let worker
+  let stopped = false
+  let retry
+  let lastReport = 0
+  let lastReason
+  const report = error => {
+    const reason = /max (?:daily |monthly )?requests? limit exceeded/i.test(error.message)
+      ? 'redis_request_quota_exceeded'
+      : 'redis_queue_unavailable'
+    if (reason === lastReason && Date.now() - lastReport < 30_000) return
+    lastReason = reason
+    lastReport = Date.now()
+    console.error(JSON.stringify({ event: 'queue_error', type: error.name, reason }))
+  }
   connection.on('error', report)
   queue.on('error', report)
-  worker.on('error', report)
-  await Promise.all([
-    queue.upsertJobScheduler('reservation-scan', { every: 15_000 }, { name: 'expire-reservations' }),
-    queue.upsertJobScheduler('max-wait-scan', { every: 60_000 }, { name: 'max-wait-notices' }),
-    queue.upsertJobScheduler('refund-scan', { every: 15_000 }, { name: 'gateway-refunds' })
-  ])
+  async function scheduleJobs() {
+    try {
+      await queue.upsertJobScheduler('reservation-scan', { every: 15_000 }, { name: 'expire-reservations' })
+      await queue.upsertJobScheduler('max-wait-scan', { every: 60_000 }, { name: 'max-wait-notices' })
+      await queue.upsertJobScheduler('refund-scan', { every: 15_000 }, { name: 'gateway-refunds' })
+      if (stopped) return
+      worker = new Worker(queueName, processJob, { connection, concurrency: 3 })
+      worker.on('error', report)
+      console.info(JSON.stringify({ event: 'queue_scheduled' }))
+    } catch (error) {
+      if (stopped) return
+      report(error)
+      retry = setTimeout(scheduleJobs, 60_000)
+    }
+  }
+  void scheduleJobs()
   return async () => {
-    await worker.close()
-    await queue.close()
-    await connection.quit()
+    stopped = true
+    clearTimeout(retry)
+    try {
+      await worker?.close()
+      await queue.close()
+    } finally {
+      connection.disconnect()
+    }
   }
 }
