@@ -6,6 +6,7 @@ import { Dropdown } from './dropdown'
 import { clockTime, useRemainingSeconds } from './countdown'
 
 const CartContext = createContext(null)
+const FavouritesContext = createContext(null)
 const nameSortOptions = [
   ['name-asc', 'Name A to Z'],
   ['name-desc', 'Name Z to A']
@@ -45,6 +46,39 @@ export function CartProvider({ scope, children }) {
 
 export const useCart = () => useContext(CartContext)
 
+export function FavouritesProvider({ userId, children }) {
+  const key = 'common-basket-favourites:' + userId
+  const [favourites, setFavourites] = useState(() => {
+    if (!userId) return new Set()
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) ?? '[]')
+      return new Set(Array.isArray(stored)
+        ? stored.filter(id => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)).map(id => id.toLowerCase())
+        : [])
+    } catch { return new Set() }
+  })
+  useEffect(() => {
+    if (!userId) return
+    try { localStorage.setItem(key, JSON.stringify([...favourites])) } catch { /* Favourites stay available in this tab. */ }
+  }, [favourites, key, userId])
+  function toggleFavourite(id) {
+    setFavourites(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  return <FavouritesContext.Provider value={{ favourites, toggleFavourite }}>{children}</FavouritesContext.Provider>
+}
+
+export function HeartIcon() {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none">
+    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z"
+      stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+  </svg>
+}
+
 function Feedback({ resource, loading = 'Loading…' }) {
   if (resource.loading) return <p role="status" className="muted">{loading}</p>
   if (!resource.error) return null
@@ -71,8 +105,9 @@ export function Address() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const user = session.user
-  const backTo = state?.returnToBasket ? '/cart' : state?.returnToAccount ? '/account' : state?.returnToProduct ?? '/shop'
-  const backLabel = state?.returnToBasket ? 'basket' : state?.returnToAccount ? 'account' : state?.returnToProduct ? 'product' : 'shop'
+  const backTo = state?.returnToWishlist ?? (state?.returnToBasket ? '/cart' : state?.returnToAccount ? '/account' : state?.returnToProduct ?? '/shop')
+  const backLabel = state?.returnToWishlist ? 'wishlist' : state?.returnToBasket ? 'basket' : state?.returnToAccount ? 'account' : state?.returnToProduct ? 'product' : 'shop'
+  const returnToPreviousPage = state?.returnToWishlist || state?.returnToBasket || state?.returnToAccount
   return <div className="page inner-page form-page">
     <Link className="back-link" to={backTo}>Back to {backLabel}</Link>
     <h1>Set your pickup area</h1>
@@ -96,14 +131,13 @@ export function Address() {
       </div>
       <label>Pincode<input name="pincode" defaultValue={user.address?.pincode} autoComplete="postal-code" maxLength={6} inputMode="numeric" pattern="[0-9]{6}" required /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : `Save address and ${state?.returnToBasket || state?.returnToAccount ? 'return to ' + backLabel : 'shop'}`}</button>
+      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : `Save address and ${returnToPreviousPage ? 'return to ' + backLabel : 'shop'}`}</button>
     </form>
   </div>
 }
 
 export function Shop() {
   const { session } = useSession()
-  const { entries, change } = useCart()
   const [filters, setFilters] = useSearchParams()
   const search = filters.get('search') ?? ''
   const category = filters.get('category') ?? ''
@@ -112,24 +146,6 @@ export function Shop() {
   const pageValue = Number(filters.get('page'))
   const page = Number.isInteger(pageValue) && pageValue >= 1 && pageValue <= 10_000 ? pageValue : 1
   const [searchInput, setSearchInput] = useState(search)
-  const favouritesKey = 'common-basket-favourites:' + session.user.id
-  const [favourites, setFavourites] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem(favouritesKey) ?? '[]')
-      return Array.isArray(stored) ? new Set(stored) : new Set()
-    } catch { return new Set() }
-  })
-  useEffect(() => {
-    try { localStorage.setItem(favouritesKey, JSON.stringify([...favourites])) } catch { /* Favourites stay available in this tab. */ }
-  }, [favourites, favouritesKey])
-  function toggleFavourite(id) {
-    setFavourites(previous => {
-      const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
   const shopPath = filters.size ? `/shop?${filters}` : '/shop'
   function updateFilters({ search: nextSearch = search, category: nextCategory = category, sort: nextSort = sort, page: nextPage = 1 }) {
     const next = new URLSearchParams()
@@ -189,28 +205,76 @@ export function Shop() {
       {products.data?.items.length === 0 && <div className="panel empty"><h2>{search || category ? 'No matching products' : 'Stock will appear here'}</h2>
         <p className="muted">{search || category ? 'Try a different search or category.' : 'This pickup point has no listed products yet.'}</p></div>}
       {Boolean(products.data?.items.length) && <div className="product-grid">
-        {products.data.items.map(product => <article className="product-card" key={product.id}>
-          <div className="product-card-media">
-            <ProductImage key={product.imageUrl} product={product} lazy />
-            <button className="card-favourite" type="button" aria-pressed={favourites.has(product.id)}
-              aria-label={`Favourite ${product.name}`} onClick={() => toggleFavourite(product.id)}>
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22">
-                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78Z"
-                  stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-          <div className="product-copy">
-            <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }} title={product.name}>{product.name}</Link></h2>
-            <span className="product-category" title={product.categoryName}>{product.categoryName}</span>
-            <div className="product-card-bottom">
-              <div><strong>{money(product.pricePaise)}</strong><small>{product.available ? `${product.available} available` : 'Out of stock'}</small></div>
-              <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} compact />
-            </div>
-          </div>
-        </article>)}
+        {products.data.items.map(product => <ProductCard key={product.id} product={product} shopPath={shopPath} />)}
       </div>}
       <Pagination data={products.data} page={page} change={next => updateFilters({ page: next })} />
+    </>}
+  </div>
+}
+
+function ProductCard({ product, shopPath }) {
+  const { entries, change } = useCart()
+  const { favourites, toggleFavourite } = useContext(FavouritesContext)
+  return <article className="product-card">
+    <div className="product-card-media">
+      <ProductImage key={product.imageUrl} product={product} lazy />
+      <button className="card-favourite" type="button" aria-pressed={favourites.has(product.id)}
+        aria-label={`Save ${product.name} to Wishlist`} onClick={() => toggleFavourite(product.id)}>
+        <HeartIcon />
+      </button>
+    </div>
+    <div className="product-copy">
+      <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }} title={product.name}>{product.name}</Link></h2>
+      <span className="product-category" title={product.categoryName}>{product.categoryName}</span>
+      <div className="product-card-bottom">
+        <div><strong>{money(product.pricePaise)}</strong><small>{product.available ? `${product.available} available` : 'Out of stock'}</small></div>
+        <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} compact />
+      </div>
+    </div>
+  </article>
+}
+
+const wishlistPageSize = 30
+
+export function Wishlist() {
+  const { session } = useSession()
+  const { favourites } = useContext(FavouritesContext)
+  const [params, setParams] = useSearchParams()
+  const requestedPage = Number(params.get('page'))
+  const page = Math.min(Math.max(1, Math.ceil(favourites.size / wishlistPageSize)),
+    Number.isInteger(requestedPage) ? Math.max(1, requestedPage) : 1)
+  const saved = [...favourites].reverse().slice((page - 1) * wishlistPageSize, page * wishlistPageSize)
+  const hasAddress = Boolean(session.user.address?.pincode)
+  const pickup = useResource(saved.length && hasAddress ? '/pickup-points/me' : null)
+  const servable = Boolean(pickup.data?.pickupPoint)
+  const products = useResource(servable ? '/products?' + new URLSearchParams({ limit: String(wishlistPageSize), ids: saved.join(',') }) : null)
+  const productsById = new Map(products.data?.items.map(product => [product.id, product]))
+  const availableProducts = saved.map(id => productsById.get(id)).filter(Boolean)
+  const unavailable = saved.length - availableProducts.length
+  const wishlistPath = page === 1 ? '/wishlist' : `/wishlist?page=${page}`
+
+  return <div className="page inner-page">
+    <div className="page-heading"><h1>Wishlist</h1><Link className="button button-outline" to="/shop">Continue shopping</Link></div>
+    {!saved.length ? <div className="panel empty">
+      <span className="icon-tile"><HeartIcon /></span>
+      <h2>Your wishlist is empty</h2>
+      <p className="muted">Tap the heart on a product to save it here.</p>
+    </div> : <>
+      <Feedback resource={pickup} loading="Checking your pickup point…" />
+      {(!hasAddress || (pickup.data && !servable)) && <div className="panel empty">
+        <h2>Choose a pickup area</h2>
+        <p className="muted">Save a served address to see local stock for your wishlist.</p>
+        <Link className="button button-dark" to="/address" state={{ returnToWishlist: wishlistPath }}>{hasAddress ? 'Change address' : 'Add address'}</Link>
+      </div>}
+      <Feedback resource={products} loading="Loading saved products…" />
+      {products.data && <>
+        {unavailable > 0 && <p className="muted">{unavailable} saved {unavailable === 1 ? 'product is' : 'products are'} not listed at this pickup point.</p>}
+        {availableProducts.length > 0 && <div className="product-grid">
+          {availableProducts.map(product => <ProductCard key={product.id} product={product} shopPath={wishlistPath} />)}
+        </div>}
+        <Pagination data={{ total: favourites.size, limit: wishlistPageSize }} page={page}
+          change={next => setParams(next === 1 ? {} : { page: String(next) })} />
+      </>}
     </>}
   </div>
 }
@@ -235,7 +299,7 @@ export function ProductDetail() {
   const quantity = entries.find(entry => entry.id === productId)?.quantity
 
   return <div className="page inner-page">
-    <Link className="back-link" to={state?.shopPath ?? '/shop'}>Back to shop</Link>
+    <Link className="back-link" to={state?.shopPath ?? '/shop'}>Back to {state?.shopPath?.split('?')[0] === '/wishlist' ? 'wishlist' : 'shop'}</Link>
     {!hasAddress && <div className="panel empty"><h1>Set your pickup area</h1>
       <p className="muted">Add an address to check local stock for this product.</p>
       <Link className="button button-dark" to="/address" state={{ returnToProduct: `/shop/products/${productId}` }}>Add address</Link>

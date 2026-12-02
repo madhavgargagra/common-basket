@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 import { request } from './api'
-import { CartProvider, useCart, Shop, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
+import { CartProvider, FavouritesProvider, HeartIcon, useCart, Shop, Wishlist, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
 import { SignedInOnly, SessionProvider, useSession } from './session'
 import { Account } from './account'
 import { Operations } from './operations'
@@ -44,10 +44,17 @@ function BasketIconLink({ count }) {
   </NavLink>
 }
 
+function WishlistIconLink() {
+  return <NavLink to="/wishlist" aria-label="Wishlist"><HeartIcon /></NavLink>
+}
+
 function Shell() {
   const { session } = useSession()
-  const scope = session?.user.role === 'CUSTOMER' ? session.user.id + ':' + (session.user.pickupPointId ?? '') : ''
-  return <CartProvider key={scope} scope={scope}><Layout /></CartProvider>
+  const customerId = session?.user.role === 'CUSTOMER' ? session.user.id : ''
+  const scope = customerId ? customerId + ':' + (session.user.pickupPointId ?? '') : ''
+  return <FavouritesProvider key={customerId} userId={customerId}>
+    <CartProvider key={scope} scope={scope}><Layout /></CartProvider>
+  </FavouritesProvider>
 }
 
 function Layout() {
@@ -90,10 +97,14 @@ function Layout() {
         </nav>}
         {customer && <nav className="header-actions customer-actions large-screen-only" aria-label="Customer actions">
           <NavLink to="/account" aria-label="Profile"><NavIcon icon="account" /></NavLink>
+          <WishlistIconLink />
           <BasketIconLink count={count} />
           <NavLink to="/notifications" aria-label="Notifications"><NavIcon icon="notifications" /></NavLink>
         </nav>}
-        {customer && <div className="header-actions customer-actions small-screen-only"><BasketIconLink count={count} /></div>}
+        {customer && <div className="header-actions customer-actions small-screen-only">
+          <WishlistIconLink />
+          <BasketIconLink count={count} />
+        </div>}
         {!session && <div className="header-actions">
           <NavLink to="/account">Account</NavLink>
           {!signInPage && <Link to="/cart" className="button button-dark cart-link" aria-label="Basket, 0 items"><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">0</span></Link>}
@@ -215,6 +226,7 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><SessionProvid
     <Route element={<SignedInOnly customerOnly />}>
       <Route path="shop" element={<Shop />} />
       <Route path="shop/products/:productId" element={<ProductDetail />} />
+      <Route path="wishlist" element={<Wishlist />} />
       <Route path="address" element={<Address />} />
       <Route path="cart" element={<Cart />} />
       <Route path="orders" element={<OrderList />} />
