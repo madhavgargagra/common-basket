@@ -7,6 +7,7 @@ const SessionContext = createContext(null)
 
 export function SessionProvider({ children }) {
   const [session, setSession] = useState(undefined)
+  const [sessionError, setSessionError] = useState('')
   const current = useRef(undefined)
   const inProgress = useRef(null)
   const [smsDemo, setSmsDemo] = useState(false)
@@ -24,6 +25,7 @@ export function SessionProvider({ children }) {
   const save = useCallback(next => {
     current.current = next
     setSession(next)
+    setSessionError('')
   }, [])
 
   const clearSession = useCallback(() => {
@@ -33,20 +35,26 @@ export function SessionProvider({ children }) {
   }, [save])
 
   const refresh = useCallback(() => {
-    inProgress.current ??= request('/auth/refresh', { method: 'POST' }).then(next => {
-      save(next)
-      return next
+    if (inProgress.current) return inProgress.current
+    const previous = current.current
+    if (previous === undefined) setSessionError('')
+    inProgress.current = request('/auth/refresh', { method: 'POST', timeoutMs: 15_000 }).then(next => {
+      if (current.current === previous) save(next)
+      return current.current
     }).catch(error => {
-      if (error.status === 401 || current.current === undefined) save(null)
+      if (current.current !== previous) return current.current
+      if (error.status === 401) save(null)
+      else if (previous === undefined) setSessionError(error.message)
       throw error
     }).finally(() => { inProgress.current = null })
     return inProgress.current
   }, [save])
 
-  useEffect(() => {
+  const checkSession = useCallback(() => {
     refresh().catch(() => {})
     request('/auth/options').then(data => setSmsDemo(data.smsDemo)).catch(() => {})
   }, [refresh])
+  useEffect(checkSession, [checkSession])
 
   const api = useCallback(async (path, options) => {
     const token = current.current?.accessToken
@@ -109,19 +117,30 @@ export function SessionProvider({ children }) {
   }, [token, pickupId, api, refresh])
 
   const value = useMemo(() => ({
-    session, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification,
+    session, sessionError, checkSession, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification,
     updateUser(user) { save({ ...current.current, user }) }
-  }), [session, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification])
+  }), [session, sessionError, checkSession, save, clearSession, api, smsDemo, subscribe, notifications, dismissNotification])
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
 
 export const useSession = () => useContext(SessionContext)
 
+export function SessionCheck() {
+  const { sessionError, checkSession } = useSession()
+  return <div className="page inner-page form-page">
+    {sessionError ? <section className="panel">
+      <h1>Account connection unavailable</h1>
+      <p role="alert">{sessionError}</p>
+      <button type="button" className="button button-dark" onClick={checkSession}>Try again</button>
+    </section> : <p role="status">Loading your account…</p>}
+  </div>
+}
+
 export function SignedInOnly({ customerOnly = false }) {
   const { session } = useSession()
   const location = useLocation()
-  if (session === undefined) return <p className="page" role="status">Loading your account…</p>
+  if (session === undefined) return <SessionCheck />
   if (!session) return <Navigate to="/sign-in" state={{ from: location.pathname + location.search }} replace />
   if (customerOnly && session.user.role !== 'CUSTOMER') return <Navigate to="/operations" replace />
   return <Outlet />

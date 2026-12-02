@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { dateTime, label, money } from './api'
-import { useResource, useSession } from './session'
+import { SessionCheck, useResource, useSession } from './session'
 import { Dropdown, FormDropdown } from './dropdown'
 import { clockTime, useRemainingSeconds } from './countdown'
 
@@ -973,7 +973,7 @@ export function Operations() {
   const { section } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
-  if (session === undefined) return <p className="page inner-page" role="status">Loading your account…</p>
+  if (session === undefined) return <SessionCheck />
   if (!session) return <Navigate to="/sign-in" state={{ from: location.pathname + location.search }} replace />
   const role = session.user.role
   const menu = sections[role]
