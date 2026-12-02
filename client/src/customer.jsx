@@ -750,7 +750,7 @@ export function OrderDetail() {
             if (!data.checkout.key.startsWith('rzp_test_')) throw new Error('Expected a Razorpay Test Mode checkout.')
             const Razorpay = await loadRazorpay()
             const form = new Razorpay({
-              ...data.checkout, name: 'Common Basket',
+              ...data.checkout, name: 'Baskit',
               handler: () => { setNote('Checkout completed. Waiting for payment confirmation.'); reload() },
               modal: { ondismiss: reload }
             })

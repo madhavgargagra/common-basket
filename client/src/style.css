@@ -31,13 +31,10 @@ h3 { font-size: 1rem; line-height: 1.3; }
 
 .site-header { background: var(--green); color: var(--cream); border-bottom: 1px solid var(--green-dark); }
 .header-inner { width: min(1200px, calc(100% - 80px)); min-height: 76px; margin: auto; display: flex; align-items: center; gap: 2.75rem; }
-.brand { display: inline-flex; align-items: center; gap: .56rem; text-decoration: none; font-weight: 700; letter-spacing: -.045em; font-size: 1.375rem; white-space: nowrap; }
-.brand-legacy { display: inline-flex; align-items: center; gap: inherit; }
-.brand-desktop-logo { display: none; }
-.brand-period { color: var(--orange); margin-left: -.43rem; }
-.brand-mark { position: relative; width: 34px; height: 34px; border-radius: 9px; background: var(--green-dark); flex: none; display: grid; place-items: center; color: var(--yellow); }
-.brand-mark span, .bag-icon { display: inline-block; position: relative; width: 15px; height: 13px; border: 1.7px solid currentColor; border-radius: 3px; flex: none; }
-.brand-mark span::before, .bag-icon::before { content: ''; position: absolute; width: 6px; height: 6px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 5px 5px 0 0; left: 50%; top: -5px; transform: translateX(-50%); }
+.brand { display: inline-flex; align-items: center; min-height: 44px; }
+.brand img { height: auto; }
+.bag-icon { display: inline-block; position: relative; width: 15px; height: 13px; border: 1.7px solid currentColor; border-radius: 3px; flex: none; }
+.bag-icon::before { content: ''; position: absolute; width: 6px; height: 6px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 5px 5px 0 0; left: 50%; top: -5px; transform: translateX(-50%); }
 .main-nav, .header-actions { display: flex; align-items: center; gap: 1.4rem; }
 .header-actions { margin-left: auto; gap: 1rem; }
 .main-nav a, .header-actions a:not(.button), .site-footer a { text-decoration: none; font-weight: 600; }
@@ -90,8 +87,8 @@ h3 { font-size: 1rem; line-height: 1.3; }
 .footer-inner { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; }
 .footer-inner > span { color: var(--wash); }
 .footer-inner > a:last-child { margin-left: auto; color: var(--yellow); }
-.site-footer .brand { font-size: 1.15rem; }
-.site-footer .brand-mark { width: 29px; height: 29px; }
+.site-footer .brand { background: var(--cream); padding: .3rem .55rem; border-radius: .55rem; }
+.site-footer .brand img { width: 110px; }
 .inner-page { padding: 2.9rem 0 4rem; min-height: 60vh; }
 .page-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.3rem; }
 .page-heading p { margin: 0; }
@@ -428,8 +425,6 @@ code { letter-spacing: .12em; font-weight: 700; }
     border-bottom-color: var(--line);
     box-shadow: inset 0 1px #ffffffb3, 0 2px 12px var(--shadow);
   }
-  .site-header .brand-legacy { display: none; }
-  .site-header .brand-desktop-logo { display: block; }
   .site-header :is(.main-nav a, .signout) { color: inherit; }
   .site-header :is(.main-nav a:is(.active, :hover), .header-actions a:not(.button):hover) { color: var(--green); }
   .site-header .button-dark:hover:not(:disabled) { background: var(--wash); }
@@ -448,6 +443,8 @@ code { letter-spacing: .12em; font-weight: 700; }
 @media (max-width: 850px) {
   .page, .header-inner { width: calc(100% - 36px); }
   .header-inner { gap: 1.25rem; }
+  .site-header .brand { background: var(--cream); padding: .3rem .55rem; border-radius: .55rem; }
+  .site-header .brand img { width: 110px; }
   .main-nav { gap: .85rem; }
   .pickup-strip { grid-template-columns: auto 1fr; }
   .pickup-strip form { grid-column: 1 / -1; }
@@ -463,8 +460,6 @@ code { letter-spacing: .12em; font-weight: 700; }
   .page, .header-inner { width: calc(100% - 28px); }
   .header-inner { flex-wrap: wrap; gap: .5rem; padding-block: .65rem; }
   .site-header { padding-top: env(safe-area-inset-top); }
-  .brand { font-size: 1.24rem; }
-  .brand-mark { width: 29px; height: 29px; }
   .main-nav { order: 3; width: 100%; font-size: .9rem; justify-content: flex-start; }
   .signed-in-header .main-nav {
     position: fixed; z-index: 10; inset: auto 0 0; display: flex; flex-wrap: nowrap; gap: .15rem;

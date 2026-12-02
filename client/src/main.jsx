@@ -10,10 +10,7 @@ import './style.css'
 
 function Brand() {
   return <Link to="/" className="brand">
-    <img className="brand-desktop-logo" src="/brand/baskit.svg" alt="Baskit" width="135" height="38" />
-    <span className="brand-legacy">
-      <span className="brand-mark" aria-hidden="true"><span /></span>Common Basket<span className="brand-period">.</span>
-    </span>
+    <img src="/brand/baskit.svg" alt="Baskit" width="135" height="38" />
   </Link>
 }
 
@@ -222,6 +219,6 @@ createRoot(document.getElementById('root')).render(<BrowserRouter><SessionProvid
       <Route path="orders/:orderId" element={<OrderDetail />} />
       <Route path="wallet" element={<Wallet />} />
     </Route>
-    <Route path="*" element={<div className="page inner-page"><h1>Page not found</h1><Link to="/">Back to Common Basket</Link></div>} />
+    <Route path="*" element={<div className="page inner-page"><h1>Page not found</h1><Link to="/">Back to Baskit</Link></div>} />
   </Route>
 </Routes></SessionProvider></BrowserRouter>)

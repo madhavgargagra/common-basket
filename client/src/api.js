@@ -24,7 +24,7 @@ export async function request(path, { method = 'GET', body, token, signal, timeo
     if (!response.ok || !result) {
       const fields = Array.isArray(result?.fields) ? result.fields : []
       const details = fields.map(field => field.message).join(' ')
-      const error = new Error(details || result?.error || 'Common Basket could not reach the service. Try again in a moment.')
+      const error = new Error(details || result?.error || 'Baskit could not reach the service. Try again in a moment.')
       error.status = result ? response.status : 503
       error.fields = fields
       throw error
@@ -38,7 +38,7 @@ export async function request(path, { method = 'GET', body, token, signal, timeo
       ? method === 'GET' || path === '/auth/refresh'
         ? 'The service took too long to respond. Try again in a moment.'
         : 'The service took too long to respond. Check whether your action went through before retrying.'
-      : 'Common Basket could not reach the service. Try again in a moment.'
+      : 'Baskit could not reach the service. Try again in a moment.'
     throw Object.assign(new Error(message), { status: 503 })
   } finally {
     clearTimeout(timeout)
