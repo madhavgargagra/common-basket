@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 
-export function Dropdown({ label, display, groups, disabled, name }) {
+export function Dropdown({ label, display, groups, disabled, name, mobileDisplay }) {
   const id = useId()
   const root = useRef(null)
   const trigger = useRef(null)
@@ -42,7 +42,8 @@ export function Dropdown({ label, display, groups, disabled, name }) {
     <button type="button" ref={trigger} className="dropdown-trigger" data-dropdown-name={name}
       aria-labelledby={id + '-label ' + id + '-value'} aria-expanded={open} aria-controls={open ? id + '-panel' : undefined}
       disabled={disabled} onClick={() => setOpen(previous => !previous)}>
-      <span id={id + '-value'}>{display}</span>
+      <span id={id + '-value'} className={mobileDisplay ? 'dropdown-wide-text' : undefined}>{display}</span>
+      {mobileDisplay && <span className="dropdown-mobile-text" aria-hidden="true">{mobileDisplay}</span>}
     </button>
     {open && <div id={id + '-panel'} className="dropdown-panel">
       {groups.map(({ title, options, selected, onSelect }, index) => <div className="dropdown-group" key={title ?? index}

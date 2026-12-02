@@ -169,9 +169,9 @@ export function Shop() {
         <form className="search" role="search" onSubmit={event => { event.preventDefault(); updateFilters({ search: searchInput.trim() }) }}>
           <label className="visually-hidden" htmlFor="product-search">Search products</label>
           <input id="product-search" type="search" enterKeyHint="search" placeholder="Search products" maxLength={80} value={searchInput} onChange={event => setSearchInput(event.target.value)} />
-          <button className="button button-outline">Search</button>
+          <button className="button button-outline" aria-label="Search products"><span className="shop-search-label">Search</span><span className="shop-search-icon" aria-hidden="true" /></button>
         </form>
-        <Dropdown label="Sort by" display={category && categoryTitle ? sortTitle + ' · ' + categoryTitle : sortTitle} groups={[
+        <Dropdown label="Sort by" mobileDisplay={category ? 'Sort · Filtered' : 'Sort'} display={category && categoryTitle ? sortTitle + ' · ' + categoryTitle : sortTitle} groups={[
           { title: 'By price', options: priceSortOptions, selected: sort, onSelect: selectSort },
           { title: 'By name', options: nameSortOptions, selected: sort, onSelect: selectSort },
           { title: 'By category', options: categoryOptions, selected: category, onSelect: next => updateFilters({ category: next }) }
@@ -200,7 +200,7 @@ export function Shop() {
           </div>
           <div className="product-copy">
             <h2><Link to={`/shop/products/${product.id}`} state={{ shopPath }} title={product.name}>{product.name}</Link></h2>
-            <span className="product-category">{product.categoryName}</span>
+            <span className="product-category" title={product.categoryName}>{product.categoryName}</span>
             <div className="product-card-bottom">
               <div><strong>{money(product.pricePaise)}</strong><small>{product.available ? `${product.available} available` : 'Out of stock'}</small></div>
               <Quantity product={product} quantity={entries.find(entry => entry.id === product.id)?.quantity} change={change} compact />
@@ -318,8 +318,8 @@ export function Cart() {
     {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
       : <>
         <a className="basket-review-link" href="#basket-summary">
-          <span><strong>{units} {units === 1 ? 'item' : 'items'}</strong><span>Review basket <span aria-hidden="true">↓</span></span></span>
-          <span><small>Items subtotal</small><strong>{money(subtotal)}</strong></span>
+          <span><small>Items subtotal</small><strong className="checkout-amount">{money(subtotal)}</strong></span>
+          <span><small>{units} {units === 1 ? 'item' : 'items'}</small><span>Review checkout <span aria-hidden="true">↓</span></span></span>
         </a>
         <div className="two-column basket-layout"><ul className="panel item-list basket-list">
         {basket.map(entry => <li key={entry.id}>
@@ -331,7 +331,7 @@ export function Cart() {
         </li>)}
       </ul><aside className="panel summary basket-summary" id="basket-summary" tabIndex={-1}>
         <h2>Basket summary</h2>
-        <dl><div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
+        <dl><div className="checkout-total"><dt>Items subtotal</dt><dd className="checkout-amount">{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
         <Feedback resource={wallet} loading="Checking wallet balance…" />
         {wallet.data && <label className="wallet-choice">
           <input type="checkbox" checked={useWallet} disabled={busy} onChange={event => setUseWallet(event.target.checked)} />
@@ -345,6 +345,19 @@ export function Cart() {
         <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !stock.data || shortStock}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
       </aside></div></>}
   </div>
+}
+
+function orderStatus(order) {
+  if (order.fulfilmentStatus === 'CANCELLED') return 'Cancelled'
+  if (order.paymentStatus === 'PENDING') return 'Awaiting payment'
+  if (order.paymentStatus === 'EXPIRED') return 'Reservation expired'
+  if (order.paymentStatus === 'FAILED') return 'Payment failed'
+  if (order.isHeld) return 'Pickup on hold'
+  return {
+    IN_OPEN_BATCH: 'Waiting for batch', PREPARING: 'Being packed', READY_FOR_DISPATCH: 'Packed',
+    DISPATCHED: 'On the way to pickup', AT_PICKUP_POINT: 'Ready for pickup', COLLECTED: 'Collected',
+    DELIVERED: 'Collected', NO_SHOW: 'Pickup missed', RETURNED_TO_WAREHOUSE: 'Returned to warehouse', EXCEPTION: 'Pickup issue'
+  }[order.fulfilmentStatus] ?? label(order.paymentStatus)
 }
 
 export function OrderList() {
@@ -363,10 +376,9 @@ export function OrderList() {
     <Feedback resource={orders} loading="Loading your orders…" />
     {orders.data?.items.length === 0 && <div className="panel empty"><h2>{held ? 'No held orders' : 'No orders yet'}</h2>{!held && <Link className="button button-dark" to="/shop">Start shopping</Link>}</div>}
     {Boolean(orders.data?.items.length) && <ul className="panel item-list order-list">
-      {orders.data.items.map(order => <li key={order._id}><div><Link to={'/orders/' + order._id}>Order #{order._id.slice(-6).toUpperCase()}</Link><span className="muted">{dateTime(order.createdAt)}</span></div>
-        <div className="order-statuses">
-          <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>
-          {order.paymentStatus === 'PAID' && <span className="muted">{order.isHeld ? 'Pickup on hold' : label(order.fulfilmentStatus)}</span>}
+      {orders.data.items.map(order => <li key={order._id}><div className="order-list-heading">
+        <div><Link to={'/orders/' + order._id}>Order #{order._id.slice(-6).toUpperCase()}</Link><span className="muted">{dateTime(order.createdAt)}</span></div>
+        <span className={`status-pill ${['AT_PICKUP_POINT', 'COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus) ? 'status-paid' : ''}`}>{orderStatus(order)}</span>
         </div>
         <strong>{money(order.subtotalPaise + order.deliveryFeePaise)}</strong>
         {order.paymentStatus === 'PENDING' && <Link className="button button-dark" to={`/orders/${order._id}#order-payment`}>{order.gatewayPaise ? 'Pay now' : 'Confirm order'}</Link>}
@@ -667,10 +679,11 @@ export function OrderDetail() {
 
   return <div className="page inner-page"><Link className="back-link" to="/orders">All orders</Link>
     <div className="page-heading"><div><h1>Order #{orderId.slice(-6).toUpperCase()}</h1>{order && <p className="muted">{dateTime(order.createdAt)}</p>}</div>
-      {order && <span className={`status-pill ${order.paymentStatus === 'PAID' ? 'status-paid' : ''}`}>{label(order.paymentStatus)}</span>}</div>
+      {order && <span className={`status-pill ${['AT_PICKUP_POINT', 'COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus) ? 'status-paid' : ''}`}>{orderStatus(order)}</span>}</div>
     <Feedback resource={detail} loading="Loading order details…" />
     {pendingPayment && <div className="reservation-notice">
-      <div role="timer" aria-label="Reservation time remaining">
+      {remaining !== 0 && <div className="reservation-price"><span>Amount due now</span><strong className="checkout-amount">{money(order.gatewayPaise)}</strong></div>}
+      <div className="reservation-timer" role="timer" aria-label="Reservation time remaining">
         <span>{remaining === 0 ? 'Reservation expired' : 'Time left to complete payment'}</span>
         {remaining > 0 && <strong>{clockTime(remaining)}</strong>}
       </div>
@@ -680,7 +693,6 @@ export function OrderDetail() {
       <div className="stack">
         <article className="panel order-pickup" id="order-pickup" tabIndex={-1}><h2>{order.fulfilmentStatus === 'AT_PICKUP_POINT' ? 'Ready for pickup' : 'Pickup'}</h2>
           <p><strong>{order.pickupPoint?.name ?? 'Assigned pickup point'}</strong>{order.pickupPoint?.address && <><br />{order.pickupPoint.address}</>}</p>
-          <p className={`status-pill ${['AT_PICKUP_POINT', 'COLLECTED', 'DELIVERED'].includes(order.fulfilmentStatus) ? 'status-paid' : ''}`}>{label(order.fulfilmentStatus)}</p>
           {order.isHeld && <p className="notice">Your pickup is on hold. Check again for updates.</p>}
           {order.pickup?.plannedAt && <p>Planned pickup {dateTime(order.pickup.plannedAt)}</p>}
           {order.pickupCode && <div className="order-pickup-code"><strong>Pickup code</strong><code>{order.pickupCode}</code>

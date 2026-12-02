@@ -175,6 +175,15 @@ function QueueSearch({ label, search, apply, maxLength = 80 }) {
   </form>
 }
 
+function QueueRecord({ title, status, positive, children }) {
+  return <span className="queue-record">
+    <span className="queue-record-heading"><strong>{title}</strong>
+      <span className={`status-pill ${positive ? 'status-paid' : ''}`}>{status}</span>
+    </span>
+    {children}
+  </span>
+}
+
 function Overview() {
   const stats = useResource('/admin/dashboard')
   return <div className="ops-overview">
@@ -345,8 +354,10 @@ function Stock({ admin }) {
     <Panel title="Inventory">
       <QueueSearch label="Find a product by name or SKU" search={search} apply={next => { stock.setPage(1); setSearch(next) }} />
       <List resource={stock} empty={search ? 'No stock records match your search.' : 'No stock records yet.'}>{item => <details className="stock-record"><summary>
-        <span><strong>{item.productName || item.productId}</strong>{item.warehouseName && <small>{item.warehouseName}</small>}</span>
-        <span className={`status-pill ${item.available ? 'status-paid' : ''}`}>{item.available ? `${item.available} available` : 'Out of stock'}</span>
+        <QueueRecord title={item.productName || item.productId} status={item.available ? `${item.available} available` : 'Out of stock'} positive={item.available > 0}>
+          {item.warehouseName && <small>{item.warehouseName}</small>}
+        </QueueRecord>
+        <span className="queue-disclosure-action">Adjust</span>
       </summary>
         <p className="muted">{item.unavailable} unavailable</p>
         <p className="muted">Enter changes to the counts. Use a minus sign to subtract stock.</p>
@@ -386,10 +397,11 @@ function Batches({ admin }) {
         return api(`/batches/${id}/prepare`, { method: 'POST', body: { status: 'READY_FOR_TRIP', requirePacked: true } })
       }} confirm="Mark every fully packed batch in this queue ready for a trip?" done={batches.reload} />
     </AddRecord>
-    <List resource={batches} empty={status ? 'No batches match this status.' : 'No batches in this queue yet.'}>{batch => <><div><strong>Batch {recordId(batch).slice(-8)}</strong>
-      <small>{dateTime(batch.createdAt)} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</small>
-      <span className={`status-pill ${['READY_FOR_TRIP', 'COMPLETED'].includes(batch.status) ? 'status-paid' : ''}`}>{label(batch.status)}</span></div>
-      <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ ...queueQuery, batch: recordId(batch) })}>View batch</button></>}</List>
+    <List resource={batches} empty={status ? 'No batches match this status.' : 'No batches in this queue yet.'}>{batch => <div className="queue-row">
+      <QueueRecord title={`Batch ${recordId(batch).slice(-8)}`} status={label(batch.status)} positive={['READY_FOR_TRIP', 'COMPLETED'].includes(batch.status)}>
+        <small>{dateTime(batch.createdAt)} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</small>
+      </QueueRecord>
+      <button className="button button-outline" aria-pressed={selected === recordId(batch)} onClick={() => setQuery({ ...queueQuery, batch: recordId(batch) })}>View batch</button></div>}</List>
     <Pager resource={batches} />
   </section>{selected && <BatchDetail key={selected} id={selected} admin={admin} reloadList={batches.reload} queueSearch={new URLSearchParams(queueQuery).toString()} />}</div>
 }
@@ -490,11 +502,15 @@ function Trips({ admin }) {
           onChange={next => { trips.setPage(1); setQuery(next ? { stage: next } : {}) }} /></div>}
         <List resource={tripQueue} empty={stage ? 'No active trips.' : admin ? 'No trips planned yet.' : 'No trips assigned yet.'}>{trip => {
           const firstStop = trip.stops[0]
-          return <><div><strong>{!admin && firstStop?.name ? firstStop.name : `Trip ${recordId(trip).slice(-8)}`}</strong>
-            <small>{!admin && firstStop?.name && <>Trip {recordId(trip).slice(-8)} · </>}{trip.settledAt ? 'Settled' : label(trip.status)}</small>
-            {firstStop?.plannedAt && <small>{dateTime(firstStop.plannedAt)}{!admin && trip.stops.length > 1 && ` · ${trip.stops.length} stops`}</small>}</div>
+          const reference = `Trip ${recordId(trip).slice(-8)}`
+          return <div className="queue-row">
+            <QueueRecord title={!admin && firstStop?.name ? firstStop.name : reference} status={trip.settledAt ? 'Settled' : label(trip.status)}
+              positive={activeTrip(trip.status) || Boolean(trip.settledAt)}>
+              {!admin && firstStop?.name && <small>{reference}</small>}
+              {firstStop?.plannedAt && <small>{dateTime(firstStop.plannedAt)}{trip.stops.length > 1 && ` · ${trip.stops.length} stops`}</small>}
+            </QueueRecord>
           <button className={`button ${!admin && activeTrip(trip.status) && selected !== recordId(trip) ? 'button-dark' : 'button-outline'}`}
-            aria-pressed={selected === recordId(trip)} onClick={() => selectTrip(recordId(trip))}>Open trip</button></>
+            aria-pressed={selected === recordId(trip)} onClick={() => selectTrip(recordId(trip))}>Open trip</button></div>
         }}</List>
         <Pager resource={trips} />
       </section>
@@ -593,11 +609,12 @@ function Stop({ stop, path, driver, live, next, serverNow, done }) {
     </p>}
     {driver && live && status === 'PLANNED' && <Action title="Mark arrived" path={path} method="PATCH" payload={() => ({ status: 'ARRIVED' })} done={done} />}
     {open && <StopOrders path={path} status={status} driver={driver} canVerify={driver && atPickup && seconds > 0} />}
-    {driver && live && <div className="stop-actions">
+    {driver && live && (status === 'PLANNED' || atPickup) && <details className="stop-tools">
+      <summary>Manage this stop</summary><div className="stop-actions">
       {status === 'ARRIVED' && <Action secondary title="Start waiting" path={path} method="PATCH" payload={() => ({ status: 'WAITING' })} done={done} />}
       {atPickup && <Action secondary title="Complete stop" path={path} method="PATCH" payload={() => ({ status: 'COMPLETED' })} confirm="Complete this pickup stop?" done={done} />}
       {(status === 'PLANNED' || atPickup) && <Action secondary title="Report inaccessible" path={path + '/report-inaccessible'} confirm="Report this stop as inaccessible? Its remaining orders will be returned." done={done} />}
-    </div>}
+    </div></details>}
   </details>
 }
 
@@ -638,7 +655,7 @@ function StopOrders({ path, status, driver, canVerify }) {
           </div>
           <div className="muted pickup-customer-id">Customer ID <code>{pickup.customerId}</code></div>
           {!collected && pickupStatus !== 'COLLECTED' && pickup.customerPhone &&
-            <a className="button button-outline pickup-call" href={'tel:' + pickup.customerPhone}>Call {pickup.customerPhone}</a>}
+            <a className="button button-outline pickup-call" href={'tel:' + pickup.customerPhone}>Call customer <span>{pickup.customerPhone}</span></a>}
           <strong className="pickup-reference">{reference}</strong>
         </> : <strong>{reference} · {label(pickupStatus)}</strong>}
         <div className={driver ? 'pickup-items' : undefined}>{items.map(order => <p key={recordId(order)}>
