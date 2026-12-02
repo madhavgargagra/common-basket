@@ -4,7 +4,7 @@ import { BrowserRouter, Link, NavLink, Navigate, Outlet, Route, Routes, useLocat
 import { request } from './api'
 import { CartProvider, useCart, Shop, ProductDetail, Address, Cart, OrderList, OrderDetail, Wallet, Notifications, NotificationPopup } from './customer'
 import { SignedInOnly, SessionProvider, useSession } from './session'
-import { Account, useSignOut } from './account'
+import { Account } from './account'
 import { Operations } from './operations'
 import './style.css'
 
@@ -37,6 +37,13 @@ function NavigationLink({ to, icon, children, className }) {
   </NavLink>
 }
 
+function BasketIconLink({ count }) {
+  return <NavLink to="/cart" className="cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}>
+    <span className="bag-icon" aria-hidden="true" />
+    {count > 0 && <span className="count" aria-hidden="true">{count}</span>}
+  </NavLink>
+}
+
 function Shell() {
   const { session } = useSession()
   const scope = session?.user.role === 'CUSTOMER' ? session.user.id + ':' + (session.user.pickupPointId ?? '') : ''
@@ -46,27 +53,23 @@ function Shell() {
 function Layout() {
   const { session } = useSession()
   const { entries } = useCart()
-  const { signOut, signingOut, signOutError, setSignOutError } = useSignOut()
   const location = useLocation()
   const signInPage = /^\/sign-in\/*$/i.test(location.pathname)
   const authPage = signInPage || /^\/register\/*$/i.test(location.pathname)
   const customer = session?.user.role === 'CUSTOMER'
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
-  const shopping = customer && /^\/shop(?:\/|$)/i.test(location.pathname)
   const headerClass = [
     'site-header',
     session && 'signed-in-header',
     customer && 'customer-header',
-    shopping && 'shop-header',
     location.pathname === '/' && 'landing-header'
   ].filter(Boolean).join(' ')
 
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
     else window.scrollTo(0, 0)
-    setSignOutError('')
-  }, [location.pathname, location.hash, setSignOutError])
+  }, [location.pathname, location.hash])
 
   return <>
     <a className="skip" href="#main-content">Skip to content</a>
@@ -87,26 +90,19 @@ function Layout() {
         </nav>}
         {customer && <nav className="header-actions customer-actions large-screen-only" aria-label="Customer actions">
           <NavLink to="/account" aria-label="Profile"><NavIcon icon="account" /></NavLink>
-          <NavLink to="/cart" className="cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}>
-            <span className="bag-icon" aria-hidden="true" />
-            {count > 0 && <span className="count" aria-hidden="true">{count}</span>}
-          </NavLink>
+          <BasketIconLink count={count} />
           <NavLink to="/notifications" aria-label="Notifications"><NavIcon icon="alerts" /></NavLink>
         </nav>}
-        <div className={session ? 'header-actions small-screen-only' : 'header-actions'}>
-          {customer && <Link className="location-link" to="/address"><span className="pin" aria-hidden="true" />{session.user.address?.pincode || 'Set pickup'}</Link>}
-          {session
-            ? <button type="button" className="text-button signout" disabled={signingOut} onClick={signOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button>
-            : <Link to="/sign-in" className="sign-in-link">Sign in</Link>}
-          {!signInPage && (!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
-        </div>
+        {customer && <div className="header-actions customer-actions small-screen-only"><BasketIconLink count={count} /></div>}
+        {!session && <div className="header-actions">
+          <Link to="/sign-in" className="sign-in-link">Sign in</Link>
+          {!signInPage && <Link to="/cart" className="button button-dark cart-link" aria-label="Basket, 0 items"><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">0</span></Link>}
+        </div>}
       </div>
     </header>
     <main id="main-content" tabIndex="-1">
-      {signOutError && <p className="page error small-screen-only" role="alert">{signOutError}</p>}
       <Outlet />
     </main>
-    <footer className="site-footer"><div className="page footer-inner"><Brand /><span>Everyday essentials for the neighborhood.</span><Link to="/#how-it-works">How it works</Link></div></footer>
     <NotificationPopup />
   </>
 }

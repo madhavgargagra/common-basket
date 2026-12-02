@@ -71,8 +71,8 @@ export function Address() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const user = session.user
-  const backTo = state?.returnToBasket ? '/cart' : state?.returnToProduct ?? '/shop'
-  const backLabel = state?.returnToBasket ? 'basket' : state?.returnToProduct ? 'product' : 'shop'
+  const backTo = state?.returnToBasket ? '/cart' : state?.returnToAccount ? '/account' : state?.returnToProduct ?? '/shop'
+  const backLabel = state?.returnToBasket ? 'basket' : state?.returnToAccount ? 'account' : state?.returnToProduct ? 'product' : 'shop'
   return <div className="page inner-page form-page">
     <Link className="back-link" to={backTo}>Back to {backLabel}</Link>
     <h1>Set your pickup area</h1>
@@ -96,7 +96,7 @@ export function Address() {
       </div>
       <label>Pincode<input name="pincode" defaultValue={user.address?.pincode} autoComplete="postal-code" maxLength={6} inputMode="numeric" pattern="[0-9]{6}" required /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : state?.returnToBasket ? 'Save address and return to basket' : 'Save address and shop'}</button>
+      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : `Save address and ${state?.returnToBasket || state?.returnToAccount ? 'return to ' + backLabel : 'shop'}`}</button>
     </form>
   </div>
 }

@@ -1,9 +1,9 @@
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { request } from './api'
 import { useSession } from './session'
 
-export function useSignOut() {
+function useSignOut() {
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState('')
 
@@ -16,7 +16,7 @@ export function useSignOut() {
     } catch (failure) { setSignOutError(failure.message) }
     finally { setSigningOut(false) }
   }
-  return { signOut, signingOut, signOutError, setSignOutError }
+  return { signOut, signingOut, signOutError }
 }
 
 export function Account() {
@@ -64,7 +64,13 @@ export function Account() {
         <button className="button button-dark" disabled={busy || signingOut}>{busy ? 'Changing password…' : 'Change password'}</button>
       </form>
     </section>
-    <section className="panel large-screen-only">
+    {session.user.role === 'CUSTOMER' && <section className="panel small-screen-only" aria-labelledby="account-address-heading">
+      <h2 id="account-address-heading">Pickup address</h2>
+      <Link className="button button-outline" to="/address" state={{ returnToAccount: true }}>
+        {session.user.address ? 'Change address' : 'Add address'}
+      </Link>
+    </section>}
+    <section className="panel">
       {signOutError && <p role="alert" className="error">{signOutError}</p>}
       <button type="button" className="button button-outline" onClick={signOut} disabled={busy || signingOut}>
         {signingOut ? 'Signing out…' : 'Sign out'}
