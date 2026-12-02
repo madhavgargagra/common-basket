@@ -50,10 +50,11 @@ function Layout() {
   const customer = session?.user.role === 'CUSTOMER'
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
-  const showBasket = customer && count > 0 && /^\/shop(?:\/|$)/.test(location.pathname)
+  const shopping = customer && /^\/shop(?:\/|$)/i.test(location.pathname)
   const headerClass = [
     'site-header',
     session && 'signed-in-header',
+    shopping && 'shop-header',
     location.pathname === '/' && 'landing-header'
   ].filter(Boolean).join(' ')
 
@@ -92,18 +93,12 @@ function Layout() {
         </div>
       </div>
     </header>
-    <main id="main-content" className={showBasket ? 'with-basket-dock' : undefined} tabIndex="-1">
+    <main id="main-content" tabIndex="-1">
       {signOutError && <p className="page" role="alert">{signOutError}</p>}
       <Outlet />
     </main>
     <footer className="site-footer"><div className="page footer-inner"><Brand /><span>Everyday essentials for the neighborhood.</span><Link to="/#how-it-works">How it works</Link></div></footer>
     <NotificationPopup />
-    {showBasket && <div className="basket-dock">
-      <Link className="button button-dark basket-dock-link" to="/cart">
-        <span><span className="bag-icon" aria-hidden="true" /> {count} {count === 1 ? 'item' : 'items'}</span>
-        <strong>View basket <span aria-hidden="true">→</span></strong>
-      </Link>
-    </div>}
   </>
 }
 
