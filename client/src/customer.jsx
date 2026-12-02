@@ -71,8 +71,10 @@ export function Address() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const user = session.user
+  const backTo = state?.returnToBasket ? '/cart' : state?.returnToProduct ?? '/shop'
+  const backLabel = state?.returnToBasket ? 'basket' : state?.returnToProduct ? 'product' : 'shop'
   return <div className="page inner-page form-page">
-    <Link className="back-link" to="/shop">Back to shop</Link>
+    <Link className="back-link" to={backTo}>Back to {backLabel}</Link>
     <h1>Set your pickup area</h1>
     <p className="muted">Your address helps us match you to a nearby pickup point.</p>
     <form className="panel stack" onSubmit={async event => {
@@ -82,7 +84,7 @@ export function Address() {
       try {
         const result = await api('/users/me/address', { method: 'PATCH', body: { name, address } })
         updateUser(result.user)
-        navigate(state?.returnToProduct ?? '/shop', { replace: true })
+        navigate(backTo, { replace: true })
       } catch (failure) { setError(failure.message) }
       finally { setBusy(false) }
     }}>
@@ -94,7 +96,7 @@ export function Address() {
       </div>
       <label>Pincode<input name="pincode" defaultValue={user.address?.pincode} autoComplete="postal-code" maxLength={6} inputMode="numeric" pattern="[0-9]{6}" required /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : 'Save address and shop'}</button>
+      <button className="button button-dark" disabled={busy}>{busy ? 'Saving…' : state?.returnToBasket ? 'Save address and return to basket' : 'Save address and shop'}</button>
     </form>
   </div>
 }
@@ -284,7 +286,9 @@ export function Cart() {
   const { api, session } = useSession()
   const navigate = useNavigate()
   const reorder = useLocation().state?.reorder
-  const pickup = useResource(session.user.address ? '/pickup-points/me' : null)
+  const address = session.user.address
+  const pickup = useResource(address ? '/pickup-points/me' : null)
+  const pickupPoint = pickup.data?.pickupPoint
   const history = useResource('/orders/my?limit=10')
   const wallet = useResource('/wallet')
   const productIds = entries.map(entry => entry.id).sort().join(',')
@@ -317,6 +321,18 @@ export function Cart() {
   }
   return <div className="page inner-page">
     <div className="page-heading"><div><h1>Your basket</h1><p className="muted">Review your items before you reserve stock.</p></div><Link className="button button-outline" to="/shop">Continue shopping</Link></div>
+    <section className="panel basket-address" aria-labelledby="basket-address-heading">
+      <div>
+        <h2 id="basket-address-heading">Address for pickup matching</h2>
+        {address ? <>
+          <p>{[address.line, address.area, address.city].filter(Boolean).join(', ')}</p>
+          <p>PIN code {address.pincode}</p>
+        </> : <p className="muted">Add your address to find a nearby pickup point.</p>}
+      </div>
+      <Link className="button button-outline" to="/address" state={{ returnToBasket: true }}>
+        {address ? 'Change address' : 'Add address'}
+      </Link>
+    </section>
     {reorder && entries.length > 0 && <p className="notice" role="status">Reorder items copied at current prices.{reorder.skipped.length > 0 && <> Could not add {reorder.skipped.join(', ')}.</>}</p>}
     {pending && <div className="notice banner"><span>You already have an unpaid reservation.</span><Link to={'/orders/' + pending._id}>Open reservation</Link></div>}
     {!entries.length ? <div className="panel empty"><span className="icon-tile"><span className="bag-icon" aria-hidden="true" /></span><h2>Your basket is empty</h2><Link className="button button-dark" to="/shop">Shop essentials</Link></div>
@@ -339,7 +355,9 @@ export function Cart() {
           <div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div>
           <div><dt>Estimated delivery fee</dt><dd>{Number.isFinite(feeCap) ? `Up to ${money(feeCap)}` : 'Shown after reservation'}</dd></div>
           <div><dt>Estimated wallet credit</dt><dd>{useWallet && !estimateKnown ? 'Shown after reservation' : estimatedWallet ? '−' + money(estimatedWallet) : 'Not applied'}</dd></div>
-          <div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div>
+          <div><dt>Pickup point</dt><dd>{pickupPoint ? <>
+            {pickupPoint.name}{pickupPoint.address && <><br /><small>{pickupPoint.address}</small></>}
+          </> : pickup.loading ? 'Checking…' : 'Unavailable'}</dd></div>
         </dl>
         <Feedback resource={wallet} loading="Checking wallet balance…" />
         {wallet.data && <label className="wallet-choice">
@@ -349,7 +367,7 @@ export function Cart() {
         <p className="muted field-note">The delivery fee can be lower if you’ve already paid it for this batch. You’ll review the exact total before paying.</p>
         <Feedback resource={pickup} />
         {pickup.data?.pickupPoint && <Feedback resource={stock} loading="Checking available stock…" />}
-        {pickup.data && !pickup.data.pickupPoint && <Link to="/address">Choose a served address</Link>}
+        {pickup.data && !pickupPoint && <p className="error">Change your address to a served PIN code to place this order.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="checkout-next">
           <div><span>Estimated amount due</span><strong className="checkout-amount">{estimatedDue === null ? 'Shown after reservation' : `Up to ${money(estimatedDue)}`}</strong></div>

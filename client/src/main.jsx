@@ -24,11 +24,15 @@ const navIcons = {
   account: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-12 14v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2'
 }
 
+function NavIcon({ icon, className }) {
+  return <svg className={className} aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
+    <path d={navIcons[icon]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+}
+
 function NavigationLink({ to, icon, children }) {
   return <NavLink to={to}>
-    <svg className="nav-icon" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24">
-      <path d={navIcons[icon]} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <NavIcon icon={icon} className="nav-icon" />
     <span>{children}</span>
   </NavLink>
 }
@@ -42,8 +46,6 @@ function Shell() {
 function Layout() {
   const { session } = useSession()
   const { entries } = useCart()
-  const [signOutError, setSignOutError] = useState('')
-  const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
   const signInPage = /^\/sign-in\/*$/i.test(location.pathname)
   const authPage = signInPage || /^\/register\/*$/i.test(location.pathname)
@@ -54,6 +56,7 @@ function Layout() {
   const headerClass = [
     'site-header',
     session && 'signed-in-header',
+    customer && 'customer-header',
     shopping && 'shop-header',
     location.pathname === '/' && 'landing-header'
   ].filter(Boolean).join(' ')
@@ -61,7 +64,6 @@ function Layout() {
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
     else window.scrollTo(0, 0)
-    setSignOutError('')
   }, [location.pathname, location.hash])
 
   return <>
@@ -75,26 +77,23 @@ function Layout() {
             ? <NavigationLink to="/operations" icon={driver ? 'trips' : 'operations'}>{driver ? 'Trips' : 'Operations'}</NavigationLink>
             : <Link to="/#how-it-works">How it works</Link>}
           {customer && <NavigationLink to="/wallet" icon="wallet">Wallet</NavigationLink>}
-          {session && <NavigationLink to="/notifications" icon="alerts">Alerts</NavigationLink>}
-          {session && <NavigationLink to="/account" icon="account">Account</NavigationLink>}
+          {session && !customer && <NavigationLink to="/notifications" icon="alerts">Alerts</NavigationLink>}
+          {session && !customer && <NavigationLink to="/account" icon="account">Profile</NavigationLink>}
         </nav>}
-        <div className="header-actions">
-          {customer && <Link className="location-link" to="/address"><span className="pin" aria-hidden="true" />{session.user.address?.pincode || 'Set pickup'}</Link>}
-          {session ? <button className="text-button signout" disabled={signingOut} onClick={async () => {
-            setSigningOut(true)
-            setSignOutError('')
-            try {
-              await request('/auth/logout', { method: 'POST' })
-              window.location.replace('/')
-            } catch (error) { setSignOutError(error.message) }
-            finally { setSigningOut(false) }
-          }}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : <Link to="/sign-in" className="sign-in-link">Sign in</Link>}
-          {!signInPage && (!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
-        </div>
+        {customer ? <nav className="header-actions customer-actions" aria-label="Customer actions">
+          <NavLink to="/account" aria-label="Profile"><NavIcon icon="account" /></NavLink>
+          <NavLink to="/cart" className="cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}>
+            <span className="bag-icon" aria-hidden="true" />
+            {count > 0 && <span className="count" aria-hidden="true">{count}</span>}
+          </NavLink>
+          <NavLink to="/notifications" aria-label="Notifications"><NavIcon icon="alerts" /></NavLink>
+        </nav> : !session && <div className="header-actions">
+          <Link to="/sign-in" className="sign-in-link">Sign in</Link>
+          {!signInPage && <Link to="/cart" className="button button-dark cart-link" aria-label="Basket, 0 items"><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">0</span></Link>}
+        </div>}
       </div>
     </header>
     <main id="main-content" tabIndex="-1">
-      {signOutError && <p className="page" role="alert">{signOutError}</p>}
       <Outlet />
     </main>
     <footer className="site-footer"><div className="page footer-inner"><Brand /><span>Everyday essentials for the neighborhood.</span><Link to="/#how-it-works">How it works</Link></div></footer>
