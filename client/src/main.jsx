@@ -198,7 +198,7 @@ function AuthPage({ register = false }) {
       </form>
       {sms && challenge && <button className="text-button" onClick={() => { setChallenge(null); setError('') }}>Use a different number or request another code</button>}
       {!register && smsDemo && <button className="text-button auth-switch" disabled={busy} onClick={() => { setSms(!sms); setChallenge(null); setError('') }}>{sms ? 'Use password instead' : 'Sign in with an SMS code'}</button>}
-      <p className="account-switch">{register ? 'Already have an account?' : 'New to Common Basket?'} <Link to={register ? '/sign-in' : '/register'} state={location.state}>{register ? 'Sign in' : 'Create an account'}</Link></p>
+      <p className="account-switch">{register ? 'Already have an account?' : 'New to Baskit?'} <Link to={register ? '/sign-in' : '/register'} state={location.state}>{register ? 'Sign in' : 'Create an account'}</Link></p>
     </section>
   </div>
 }
