@@ -45,7 +45,7 @@ function Layout() {
   const [signOutError, setSignOutError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
-  const showHeader = !/^\/(?:sign-in|register)\/*$/i.test(location.pathname)
+  const authPage = /^\/(?:sign-in|register)\/*$/i.test(location.pathname)
   const customer = session?.user.role === 'CUSTOMER'
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
@@ -64,10 +64,10 @@ function Layout() {
 
   return <>
     <a className="skip" href="#main-content">Skip to content</a>
-    {showHeader && <header className={headerClass}>
+    <header className={headerClass}>
       <div className="header-inner">
         <Brand />
-        <nav aria-label="Main navigation" className="main-nav">
+        {!authPage && <nav aria-label="Main navigation" className="main-nav">
           {(!session || customer) && <NavigationLink to="/shop" icon="shop">Shop</NavigationLink>}
           {customer ? <NavigationLink to="/orders" icon="orders">Orders</NavigationLink> : session
             ? <NavigationLink to="/operations" icon={driver ? 'trips' : 'operations'}>{driver ? 'Trips' : 'Operations'}</NavigationLink>
@@ -75,7 +75,7 @@ function Layout() {
           {customer && <NavigationLink to="/wallet" icon="wallet">Wallet</NavigationLink>}
           {session && <NavigationLink to="/notifications" icon="alerts">Alerts</NavigationLink>}
           {session && <NavigationLink to="/account" icon="account">Account</NavigationLink>}
-        </nav>
+        </nav>}
         <div className="header-actions">
           {customer && <Link className="location-link" to="/address"><span className="pin" aria-hidden="true" />{session.user.address?.pincode || 'Set pickup'}</Link>}
           {session ? <button className="text-button signout" disabled={signingOut} onClick={async () => {
@@ -90,7 +90,7 @@ function Layout() {
           {(!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
         </div>
       </div>
-    </header>}
+    </header>
     <main id="main-content" className={showBasket ? 'with-basket-dock' : undefined} tabIndex="-1">
       {signOutError && <p className="page" role="alert">{signOutError}</p>}
       <Outlet />
