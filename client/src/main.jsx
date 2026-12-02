@@ -45,7 +45,8 @@ function Layout() {
   const [signOutError, setSignOutError] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const location = useLocation()
-  const authPage = /^\/(?:sign-in|register)\/*$/i.test(location.pathname)
+  const signInPage = /^\/sign-in\/*$/i.test(location.pathname)
+  const authPage = signInPage || /^\/register\/*$/i.test(location.pathname)
   const customer = session?.user.role === 'CUSTOMER'
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
@@ -87,7 +88,7 @@ function Layout() {
             } catch (error) { setSignOutError(error.message) }
             finally { setSigningOut(false) }
           }}>{signingOut ? 'Signing out…' : 'Sign out'}</button> : <Link to="/sign-in" className="sign-in-link">Sign in</Link>}
-          {(!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
+          {!signInPage && (!session || customer) && <Link to="/cart" className="button button-dark cart-link" aria-label={`Basket, ${count} ${count === 1 ? 'item' : 'items'}`}><span className="bag-icon" aria-hidden="true" /><span className="cart-link-label">Basket</span><span className="count">{count}</span></Link>}
         </div>
       </div>
     </header>
