@@ -9,7 +9,12 @@ import { Operations } from './operations'
 import './style.css'
 
 function Brand() {
-  return <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true"><span /></span>Common Basket<span className="brand-period">.</span></Link>
+  return <Link to="/" className="brand">
+    <img className="brand-desktop-logo" src="/brand/baskit.svg" alt="Baskit" width="135" height="38" />
+    <span className="brand-legacy">
+      <span className="brand-mark" aria-hidden="true"><span /></span>Common Basket<span className="brand-period">.</span>
+    </span>
+  </Link>
 }
 
 const navIcons = {
@@ -47,6 +52,11 @@ function Layout() {
   const driver = session?.user.role === 'DELIVERY'
   const count = entries.reduce((total, entry) => total + entry.quantity, 0)
   const showBasket = customer && count > 0 && /^\/shop(?:\/|$)/.test(location.pathname)
+  const headerClass = [
+    'site-header',
+    session && 'signed-in-header',
+    location.pathname === '/' && 'landing-header'
+  ].filter(Boolean).join(' ')
 
   useEffect(() => {
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
@@ -56,7 +66,7 @@ function Layout() {
 
   return <>
     <a className="skip" href="#main-content">Skip to content</a>
-    <header className={session ? 'site-header signed-in-header' : 'site-header'}>
+    <header className={headerClass}>
       <div className="header-inner">
         <Brand />
         <nav aria-label="Main navigation" className="main-nav">
