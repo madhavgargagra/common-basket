@@ -1,9 +1,9 @@
 import mongoose from 'mongoose'
-import { hashPassword } from './auth.js'
+import { hashPassword } from './services/auth.js'
 import { loadConfig } from './config.js'
 import { connectDatabase } from './database.js'
 import { password, phone } from './http.js'
-import { User } from './models.js'
+import { User } from './models/index.js'
 
 try {
   const number = phone.parse(process.env.LEGACY_CUSTOMER_PHONE)

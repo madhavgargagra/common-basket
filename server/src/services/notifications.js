@@ -1,4 +1,4 @@
-import { Notification, User } from './models.js'
+import { Notification, User } from '../models/index.js'
 
 export async function notify(userId, key, type, { session, batchId, tripId } = {}) {
   const now = new Date()

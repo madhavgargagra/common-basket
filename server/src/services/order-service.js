@@ -1,6 +1,6 @@
 import mongoose from 'mongoose'
-import { HttpError } from './http.js'
-import { Audit, Batch, Category, GatewayRefund, Inventory, Ledger, Order, PickupPoint, Product, Wallet } from './models.js'
+import { HttpError } from '../http.js'
+import { Audit, Batch, Category, GatewayRefund, Inventory, Ledger, Order, PickupPoint, Product, Wallet } from '../models/index.js'
 import { notify, notifyBatchLocked } from './notifications.js'
 
 const liveOrders = { paymentStatus: 'PAID', fulfilmentStatus: { $ne: 'CANCELLED' }, refundStatus: { $ne: 'FULL' } }

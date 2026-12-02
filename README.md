@@ -28,6 +28,17 @@ The demo uses a customer, an admin, a warehouse manager, and a driver. Use dedic
 - **Data** — MongoDB Atlas and Mongoose, including transactions and a geospatial index for pickup points.
 - **Integrations** — Razorpay Test Mode for payments, Cloudinary for private receipts, Socket.IO for live updates, and Redis with BullMQ for background jobs.
 
+## MVC architecture
+
+React screens in `client/src` are the views. They call the Express API and render the JSON responses for customers and staff.
+
+- `server/src/routes` maps HTTP methods and paths to controllers and applies authentication, authorization, rate limits, and upload middleware.
+- `server/src/controllers` validates incoming data, coordinates database and service calls, and returns JSON responses.
+- `server/src/models` defines the MongoDB documents and indexes with Mongoose.
+- `server/src/services` holds shared operations such as checkout, payments, notifications, and session handling. `server/src/middleware` contains reusable request guards.
+
+For example, placing an order goes from the React checkout to `POST /api/orders`, then to the orders controller. The controller calls the order service, which uses the Mongoose models to reserve stock and save the order.
+
 ## Advanced features
 
 | Feature | Why it matters | How it works |

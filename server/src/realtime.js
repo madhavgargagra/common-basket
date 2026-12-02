@@ -1,7 +1,7 @@
 import { Server } from 'socket.io'
-import { authenticate } from './auth.js'
-import { customerWarehouse } from './catalogue.js'
-import { Audit, Batch, Category, Dispute, Expense, Inventory, Ledger, Notification, Order, PickupPoint, Product, Settings, Trip, User, Warehouse } from './models.js'
+import { authenticate } from './services/auth.js'
+import { customerWarehouse } from './services/pickup-points.js'
+import { Audit, Batch, Category, Dispute, Expense, Inventory, Ledger, Notification, Order, PickupPoint, Product, Settings, Trip, User, Warehouse } from './models/index.js'
 
 export function realtime(config) {
   let io

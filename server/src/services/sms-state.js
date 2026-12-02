@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import Redis from 'ioredis'
-import { HttpError } from './http.js'
+import { HttpError } from '../http.js'
 
 export const newSmsState = () => ({ lastPoll: 0, recipients: {} })
 

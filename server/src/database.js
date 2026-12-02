@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import './models.js'
+import './models/index.js'
 
 export async function connectDatabase(uri) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 })

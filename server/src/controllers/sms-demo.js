@@ -1,18 +1,21 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { HttpError, phone } from './http.js'
-import { User } from './models.js'
-import { newSmsState } from './sms-state.js'
+import { HttpError, phone } from '../http.js'
+import { User } from '../models/index.js'
+import { newSmsState } from '../services/sms-state.js'
 
 const codeLifetime = 5 * 60_000
+
 const allowedAccount = { role: 'CUSTOMER', active: true, passwordHash: { $type: 'string' } }
+
 const requestBody = z.strictObject({ phone })
+
 const verifyBody = z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) })
+
 const resultBody = z.strictObject({ status: z.enum(['sent', 'failed']) })
 
-export function mountSmsDemo(router, config, createSession, limiter, sharedState) {
+export function createSmsDemoController(config, createSession, sharedState) {
   if (config.SMS_PUBLIC_PILOT && !sharedState) throw new Error('Hosted SMS requires shared state.')
-
   const token = Buffer.from(config.SMS_GATEWAY_TOKEN, 'hex')
   const sign = (purpose, value) => createHmac('sha256', config.JWT_SECRET).update(purpose + ':' + value).digest()
   const codeFor = id => String(Number(sign('sms-code', id).readBigUInt64BE() % 1_000_000n)).padStart(6, '0')
@@ -21,19 +24,12 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
   const localState = newSmsState()
   const update = sharedState ? mutate => sharedState.update(mutate) : async mutate => mutate(localState)
   const offline = () => new HttpError(503, 'The sender phone is offline. Open the gateway app or sign in with your password.')
-
   function findJob(state, id) {
     for (const [key, recipient] of Object.entries(state.recipients)) {
       if (allowed.has(key) && recipient.job?.id === id && recipient.job.expiresAt > Date.now()) return [key, recipient]
     }
     return []
   }
-
-  router.use(['/sms', '/sms-gateway'], (_req, res, next) => {
-    res.set('Cache-Control', 'no-store')
-    next()
-  })
-
   function gateway(req, res, next) {
     const credential = req.get('authorization')?.match(/^Bearer ([a-f0-9]{64})$/)
     if (!credential || !timingSafeEqual(token, Buffer.from(credential[1], 'hex'))) {
@@ -42,7 +38,7 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
     next()
   }
 
-  router.post('/sms-gateway/claim', limiter(60_000, 90), gateway, async (_req, res) => {
+  const claimMessage = async (_req, res) => {
     const claimed = await update(state => {
       const now = Date.now()
       state.lastPoll = now
@@ -59,9 +55,9 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
     })
     if (claimed) return res.json(claimed)
     res.sendStatus(204)
-  })
+  }
 
-  router.post('/sms-gateway/jobs/:id/result', limiter(60_000, 30), gateway, async (req, res) => {
+  const reportMessageResult = async (req, res) => {
     const id = z.uuid().parse(req.params.id)
     const { status } = resultBody.parse(req.body)
     await update(state => {
@@ -69,9 +65,9 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
       if (recipient?.job.status === 'claimed') recipient.job.status = status
     })
     res.sendStatus(204)
-  })
+  }
 
-  router.post('/sms/request', limiter(60_000, 15), async (req, res) => {
+  const requestCode = async (req, res) => {
     const { phone: number } = requestBody.parse(req.body)
     const key = recipientKey(number)
     const denied = () => new HttpError(403, 'SMS sign-in is limited to registered demo customers.')
@@ -93,9 +89,9 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
       return { challengeId: id, expiresAt: new Date(expiresAt) }
     })
     res.status(202).json(challenge)
-  })
+  }
 
-  router.post('/sms/verify', limiter(60_000, 30), async (req, res) => {
+  const verifyCode = async (req, res) => {
     const { challengeId, code } = verifyBody.parse(req.body)
     const invalid = () => new HttpError(401, 'Invalid or expired code. Request a new one or sign in with your password.')
     const verified = await update(state => {
@@ -112,5 +108,7 @@ export function mountSmsDemo(router, config, createSession, limiter, sharedState
     const user = await User.findOne({ _id: job.userId, phone: number, sessionVersion: job.version, ...allowedAccount })
     if (!user) throw invalid()
     await createSession(res, user)
-  })
+  }
+
+  return { claimMessage, reportMessageResult, requestCode, verifyCode, gateway }
 }

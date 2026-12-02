@@ -1,10 +1,10 @@
 import { Queue, Worker } from 'bullmq'
 import Redis from 'ioredis'
 import mongoose from 'mongoose'
-import { paymentGateway } from './gateway.js'
-import { Batch, GatewayRefund, Order } from './models.js'
-import { notify } from './notifications.js'
-import { releaseReservation } from './order-service.js'
+import { paymentGateway } from './services/gateway.js'
+import { Batch, GatewayRefund, Order } from './models/index.js'
+import { notify } from './services/notifications.js'
+import { releaseReservation } from './services/order-service.js'
 
 export async function expireOrder(orderId) {
   return mongoose.connection.transaction(async session => {

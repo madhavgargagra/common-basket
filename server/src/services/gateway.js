@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { HttpError } from './http.js'
+import { HttpError } from '../http.js'
 
 export function verifyWebhook(secret, payload, signature) {
   if (!secret || !Buffer.isBuffer(payload) || !/^[a-f0-9]{64}$/i.test(signature ?? '')) return false

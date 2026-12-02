@@ -5,7 +5,7 @@ import { loadConfig } from './config.js'
 import { connectDatabase } from './database.js'
 import { startJobs } from './jobs.js'
 import { realtime } from './realtime.js'
-import { createSmsState } from './sms-state.js'
+import { createSmsState } from './services/sms-state.js'
 
 let smsState
 try {

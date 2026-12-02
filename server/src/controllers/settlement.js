@@ -1,18 +1,15 @@
 import { v2 as cloudinary } from 'cloudinary'
-import { Router } from 'express'
 import mongoose from 'mongoose'
-import multer from 'multer'
 import { z } from 'zod'
-import { allow, limiter, requireAuth } from './auth.js'
-import { audit } from './fulfilment.js'
-import { HttpError, id } from './http.js'
-import { Dispute, Expense, Ledger, Order, Settlement, Trip } from './models.js'
-import { findRecord, list } from './network.js'
-import { notify, notifyAdmins } from './notifications.js'
-import { walletMovement } from './order-service.js'
+import { HttpError, id } from '../http.js'
+import { Dispute, Expense, Ledger, Order, Settlement, Trip } from '../models/index.js'
+import { notify, notifyAdmins } from '../services/notifications.js'
+import { walletMovement } from '../services/order-service.js'
+import { list, findRecord } from '../services/records.js'
+import { audit } from '../services/audit.js'
 
-const receiptUpload = multer({ limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 3, parts: 5 } }).single('receipt')
 const transaction = callback => mongoose.connection.transaction(callback)
+
 const note = z.string().trim().min(1).max(1000)
 
 function cloud(config) {
@@ -102,15 +99,10 @@ export async function settleTrip(tripId, actorId) {
   })
 }
 
-export function settlementRoutes(config, receiptStore = uploadReceipt) {
-  const router = Router()
-  const auth = requireAuth(config)
-  const admin = [auth, allow('ADMIN')]
-  const customer = [auth, allow('CUSTOMER')]
-  const expenses = [auth, allow('ADMIN', 'DELIVERY')]
+export function createSettlementController(config, receiptStore = uploadReceipt) {
   const driverScope = user => user.role === 'ADMIN' ? {} : { driverId: user.id }
 
-  router.post('/trips/:id/expenses', auth, allow('DELIVERY'), limiter(60_000, 10), receiptUpload, async (req, res) => {
+  const submitExpense = async (req, res) => {
     const input = z.strictObject({
       description: note, amountPaise: z.coerce.number().int().min(1).max(100_000_000), submissionKey: z.uuid()
     }).parse(req.body)
@@ -140,20 +132,23 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
       return expense
     })
     res.status(201).json(expense)
-  })
-  router.get('/trips/:id/expenses', ...expenses, async (req, res) => {
+  }
+
+  const listExpenses = async (req, res) => {
     const trip = await findRecord(Trip, req.params.id, driverScope(req.user))
     res.json(await list(Expense, req.query, { tripId: trip.id }))
-  })
-  router.get('/trips/:id/expenses/:expenseId/receipt', ...expenses, async (req, res) => {
+  }
+
+  const getReceipt = async (req, res) => {
     const trip = await findRecord(Trip, req.params.id, driverScope(req.user))
     const expense = await findRecord(Expense, req.params.expenseId, { tripId: trip.id })
     const url = cloudinary.utils.private_download_url(expense.receiptId, expense.receiptFormat, {
       ...cloud(config), type: 'authenticated', resource_type: 'image', expires_at: Math.floor(Date.now() / 1000) + 300
     })
     res.json({ url })
-  })
-  router.post('/trips/:id/expenses/:expenseId/approve', ...admin, async (req, res) => {
+  }
+
+  const approveExpense = async (req, res) => {
     const { status } = z.strictObject({ status: z.enum(['APPROVED', 'REJECTED']).default('APPROVED') }).parse(req.body ?? {})
     const expense = await transaction(async session => {
       const trip = await findRecord(Trip, req.params.id).session(session)
@@ -169,32 +164,39 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
       return expense
     })
     res.json(expense)
-  })
-  router.post('/trips/:id/settle', ...admin, async (req, res) => res.json(await settleTrip(req.params.id, req.user.id)))
-  router.get('/settlements/my', ...customer, async (req, res) => {
+  }
+
+  const settleDeliveryTrip = async (req, res) => res.json(await settleTrip(req.params.id, req.user.id))
+
+  const listMySettlements = async (req, res) => {
     const customerId = req.user.id
     const result = await list(Settlement, req.query, { customerId })
     const disputes = await Dispute.find({ customerId, settlementId: { $in: result.items.map(item => item.id) } })
       .select('settlementId status message resolution')
     const bySettlement = new Map(disputes.map(dispute => [String(dispute.settlementId), dispute]))
     res.json({ ...result, items: result.items.map(item => ({ ...item.toObject(), dispute: bySettlement.get(item.id) ?? null })) })
-  })
-  router.post('/disputes', ...customer, async (req, res) => {
+  }
+
+  const createDispute = async (req, res) => {
     const input = z.strictObject({ settlementId: id, message: note }).parse(req.body)
     await findRecord(Settlement, input.settlementId, { customerId: req.user.id })
     res.status(201).json(await Dispute.create({ ...input, customerId: req.user.id }))
-  })
-  router.get('/disputes/my', ...customer, async (req, res) => res.json(await list(Dispute, req.query, { customerId: req.user.id })))
-  router.get('/admin/disputes', ...admin, async (req, res) => {
+  }
+
+  const listMyDisputes = async (req, res) => res.json(await list(Dispute, req.query, { customerId: req.user.id }))
+
+  const listDisputes = async (req, res) => {
     const { stage } = z.object({ stage: z.literal('open').optional() }).parse(req.query)
     res.json(await list(Dispute, req.query, stage ? { status: { $in: ['OPEN', 'IN_REVIEW'] } } : {}))
-  })
-  router.get('/admin/disputes/:id', ...admin, async (req, res) => {
+  }
+
+  const getDispute = async (req, res) => {
     const dispute = await findRecord(Dispute, req.params.id).populate('settlementId')
     const receipts = await Expense.find({ tripId: dispute.settlementId.tripId })
     res.json({ dispute, receipts })
-  })
-  router.patch('/admin/disputes/:id', ...admin, async (req, res) => {
+  }
+
+  const updateDispute = async (req, res) => {
     const data = z.strictObject({ status: z.enum(['IN_REVIEW', 'RESOLVED', 'REJECTED']), resolution: note.optional() })
       .refine(input => input.status === 'IN_REVIEW' || Boolean(input.resolution), 'Enter a resolution note.').parse(req.body)
     const dispute = await transaction(async session => {
@@ -207,6 +209,19 @@ export function settlementRoutes(config, receiptStore = uploadReceipt) {
       return dispute
     })
     res.json(dispute)
-  })
-  return router
+  }
+
+  return {
+    submitExpense,
+    listExpenses,
+    getReceipt,
+    approveExpense,
+    settleDeliveryTrip,
+    listMySettlements,
+    createDispute,
+    listMyDisputes,
+    listDisputes,
+    getDispute,
+    updateDispute
+  }
 }

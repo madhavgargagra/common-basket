@@ -1,14 +1,12 @@
-import express, { Router } from 'express'
 import mongoose from 'mongoose'
 import { z } from 'zod'
-import { allow, limiter, requireAuth } from './auth.js'
-import { customerWarehouse } from './catalogue.js'
-import { paymentGateway, verifyWebhook } from './gateway.js'
-import { HttpError, id, name } from './http.js'
-import { Audit, Batch, Ledger, Notification, Order, Settings, Wallet } from './models.js'
-import { findRecord, list } from './network.js'
-import { notifyBatchLocked } from './notifications.js'
-import { checkoutItems, createCheckout, lockPickupPoint, releaseReservation, returnOrder, settlePayment } from './order-service.js'
+import { paymentGateway, verifyWebhook } from '../services/gateway.js'
+import { HttpError, id, name } from '../http.js'
+import { Audit, Batch, Ledger, Notification, Order, Settings, Wallet } from '../models/index.js'
+import { notifyBatchLocked } from '../services/notifications.js'
+import { checkoutItems, createCheckout, lockPickupPoint, releaseReservation, returnOrder, settlePayment } from '../services/order-service.js'
+import { list, findRecord } from '../services/records.js'
+import { customerWarehouse } from '../services/pickup-points.js'
 
 const checkout = z.strictObject({
   checkoutKey: z.uuid(),
@@ -50,7 +48,7 @@ async function paidCancellation(order, session) {
 }
 
 export function paymentWebhook(config, events) {
-  return [express.raw({ type: 'application/json', limit: '128kb' }), async (req, res) => {
+  return async (req, res) => {
     if (!verifyWebhook(config.RAZORPAY_WEBHOOK_SECRET, req.body, req.get('x-razorpay-signature'))) {
       throw new HttpError(401, 'Invalid webhook signature.')
     }
@@ -68,30 +66,26 @@ export function paymentWebhook(config, events) {
       if (updated.batchId) await events.batch(updated.pickupPointId)
     }
     return res.sendStatus(204)
-  }]
+  }
 }
 
-export function orderRoutes(config, events, gateway = paymentGateway(config)) {
-  const router = Router()
-  const auth = requireAuth(config)
-  const customer = [auth, allow('CUSTOMER')]
-  const operations = [auth, allow('ADMIN', 'WAREHOUSE_MANAGER')]
-
-  router.post('/orders', ...customer, limiter(60_000, 30), async (req, res) => {
+export function createOrderController(config, events, gateway = paymentGateway(config)) {
+  const placeOrder = async (req, res) => {
     const input = checkout.parse(req.body)
     input.items = input.items.map(item => ({ ...item, productId: item.productId.toLowerCase() }))
     const point = await customerWarehouse(req.user)
     const order = await createCheckout(config, req.user, point, input)
     res.status(201).json(order)
-  })
+  }
 
-  router.get('/orders/my', ...customer, async (req, res) => {
+  const listMyOrders = async (req, res) => {
     const { held } = z.object({ held: z.enum(['true', 'false']).optional() }).parse(req.query)
     const scope = { customerId: req.user.id }
     if (held !== undefined) scope.isHeld = held === 'true'
     res.json(await list(Order, req.query, scope))
-  })
-  router.get('/orders/:id', auth, allow('CUSTOMER', 'ADMIN', 'WAREHOUSE_MANAGER'), async (req, res) => {
+  }
+
+  const getOrder = async (req, res) => {
     const scope = { CUSTOMER: { customerId: req.user.id }, WAREHOUSE_MANAGER: { warehouseId: req.user.warehouseId }, ADMIN: {} }
     const order = await findRecord(Order, req.params.id, scope[req.user.role])
     if (req.user.role === 'CUSTOMER' && ['DISPATCHED', 'AT_PICKUP_POINT'].includes(order.fulfilmentStatus)) {
@@ -115,8 +109,9 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       return res.json({ ...order.toObject(), serverNow: new Date() })
     }
     res.json(order)
-  })
-  router.post('/orders/:id/reorder', ...customer, async (req, res) => {
+  }
+
+  const reorder = async (req, res) => {
     const order = await findRecord(Order, req.params.id, { customerId: req.user.id })
     const point = await customerWarehouse(req.user)
     const items = await checkoutItems(point, order.items)
@@ -125,8 +120,9 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       items: items.map(({ inventoryId, ...item }) => item),
       skipped: order.items.filter(item => !available.has(String(item.productId))).map(item => item.name)
     })
-  })
-  router.post('/orders/:id/cancel', ...customer, async (req, res) => {
+  }
+
+  const cancelOrder = async (req, res) => {
     const order = await mongoose.connection.transaction(async session => {
       const order = await findRecord(Order, req.params.id, { customerId: req.user.id }).session(session)
       if (order.fulfilmentStatus === 'CANCELLED') return order
@@ -151,8 +147,9 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
     })
     if (order.batchId) await events.batch(order.pickupPointId)
     res.json(order)
-  })
-  router.post('/payments/create', ...customer, limiter(60_000, 20), async (req, res) => {
+  }
+
+  const createPayment = async (req, res) => {
     const { orderId } = z.strictObject({ orderId: id }).parse(req.body)
     const order = await findRecord(Order, orderId, { customerId: req.user.id })
     if (order.paymentStatus === 'PAID') return res.json({ order })
@@ -173,31 +170,37 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
       await order.save()
     }
     res.json({ order, checkout: { key: config.RAZORPAY_KEY_ID, order_id: order.gatewayOrderId, amount: order.gatewayPaise, currency: 'INR' } })
-  })
-  router.get('/payments/:id', ...customer, async (req, res) => {
+  }
+
+  const getPayment = async (req, res) => {
     const order = await findRecord(Order, req.params.id, { customerId: req.user.id })
     res.json({ orderId: order.id, paymentStatus: order.paymentStatus, refundStatus: order.refundStatus })
-  })
-  router.get('/wallet', ...customer, async (req, res) => {
+  }
+
+  const getWallet = async (req, res) => {
     const wallet = await Wallet.findById(req.user.id)
     res.json({ balancePaise: wallet?.balancePaise ?? 0 })
-  })
-  router.get('/wallet/transactions', ...customer, async (req, res) => {
+  }
+
+  const listWalletTransactions = async (req, res) => {
     const filter = { customerId: req.user.id, type: { $in: ['CHECKOUT_DEBIT', 'CHECKOUT_RELEASE', 'DELIVERY_FEE_ADJUSTMENT', 'WALLET_CREDIT'] } }
     res.json(await list(Ledger, req.query, filter))
-  })
-  router.get('/batches/current', ...customer, async (req, res) => {
+  }
+
+  const getCurrentBatch = async (req, res) => {
     const point = await customerWarehouse(req.user)
     const batch = await Batch.findOne({ pickupPointId: point.id, status: 'OPEN' })
     return res.json({ batch, thresholdConfig: batch?.thresholdConfig ?? point.thresholdConfig })
-  })
-  router.get('/batches', ...operations, async (req, res) => {
+  }
+
+  const listBatches = async (req, res) => {
     const scope = req.user.role === 'ADMIN' ? {} : { warehouseId: req.user.warehouseId }
     const { status } = z.object({ status: z.enum(Batch.schema.path('status').enumValues).optional() }).parse(req.query)
     if (status) scope.status = status
     res.json(await list(Batch, req.query, scope))
-  })
-  router.get('/batches/:id', ...operations, async (req, res) => {
+  }
+
+  const getBatch = async (req, res) => {
     const scope = req.user.role === 'ADMIN' ? {} : { warehouseId: req.user.warehouseId }
     const batch = await findRecord(Batch, req.params.id, scope)
     const orders = await list(Order, req.query, { batchId: batch.id }, order => {
@@ -218,8 +221,9 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
     const pendingReturns = await Order.countDocuments({ batchId: batch.id, returnStockPending: true })
     res.json({ batch, orders, pendingReturns, payments: { gatewayPaise: payments?.gatewayPaise ?? 0, walletPaise: payments?.walletPaise ?? 0 },
       ...(batch.status === 'PREPARING' && { picking: { total: picking?.total ?? 0, packed: picking?.packed ?? 0 } }) })
-  })
-  router.post('/batches/:id/trigger', auth, allow('ADMIN'), async (req, res) => {
+  }
+
+  const triggerBatch = async (req, res) => {
     const { reason } = z.strictObject({ reason: name }).parse(req.body)
     const batch = await mongoose.connection.transaction(async session => {
       const batch = await findRecord(Batch, req.params.id).session(session)
@@ -233,23 +237,44 @@ export function orderRoutes(config, events, gateway = paymentGateway(config)) {
     })
     await events.batch(batch.pickupPointId)
     res.json(batch)
-  })
-  router.get('/notifications', auth, async (req, res) => {
+  }
+
+  const listNotifications = async (req, res) => {
     const { unread } = z.object({ unread: z.enum(['true', 'false']).optional() }).parse(req.query)
     const filter = { userId: req.user.id, ...(unread === 'true' && { readAt: null }) }
     res.json(await list(Notification, req.query, filter))
-  })
-  router.patch('/notifications/:id/read', auth, async (req, res) => {
+  }
+
+  const markNotificationRead = async (req, res) => {
     const notification = await findRecord(Notification, req.params.id, { userId: req.user.id })
     if (!notification.readAt) {
       notification.readAt = new Date()
       await notification.save()
     }
     res.json(notification)
-  })
-  router.post('/notifications/read-all', auth, async (req, res) => {
+  }
+
+  const markAllNotificationsRead = async (req, res) => {
     const result = await Notification.updateMany({ userId: req.user.id, readAt: null }, { readAt: new Date() })
     res.json({ updated: result.modifiedCount })
-  })
-  return router
+  }
+
+  return {
+    placeOrder,
+    listMyOrders,
+    getOrder,
+    reorder,
+    cancelOrder,
+    createPayment,
+    getPayment,
+    getWallet,
+    listWalletTransactions,
+    getCurrentBatch,
+    listBatches,
+    getBatch,
+    triggerBatch,
+    listNotifications,
+    markNotificationRead,
+    markAllNotificationsRead
+  }
 }
