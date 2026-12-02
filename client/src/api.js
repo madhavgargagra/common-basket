@@ -13,9 +13,11 @@ export async function request(path, { method = 'GET', body, token, signal } = {}
   if (response.status === 204) return null
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {
-    const details = result?.fields?.map(field => field.message).join(' ')
+    const fields = Array.isArray(result?.fields) ? result.fields : []
+    const details = fields.map(field => field.message).join(' ')
     const error = new Error(details || result?.error || 'The server did not return a usable response. Try again.')
     error.status = response.status
+    error.fields = fields
     throw error
   }
   return result

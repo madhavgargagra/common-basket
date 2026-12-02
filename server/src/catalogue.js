@@ -188,11 +188,18 @@ export function catalogueRoutes(config) {
     const changes = adjustment.parse(req.body)
     const record = await mongoose.connection.transaction(async session => {
       const item = await findRecord(Inventory, req.params.id, warehouseScope(req.user)).session(session)
-      item.available += changes.availableDelta
-      item.unavailable += changes.unavailableDelta
-      if (item.available < 0 || item.unavailable < 0 || item.available > 1_000_000 || item.unavailable > 1_000_000) {
-        throw new HttpError(422, 'The stock change would put a quantity outside the allowed range.')
+      const fields = []
+      for (const quantity of ['available', 'unavailable']) {
+        const path = quantity + 'Delta'
+        const next = item[quantity] + changes[path]
+        if (next < 0 || next > 1_000_000) {
+          fields.push({ path, message: next < 0
+            ? `Only ${item[quantity]} units can be subtracted from this count.`
+            : `Add at most ${1_000_000 - item[quantity]} units to this count.` })
+        }
+        item[quantity] = next
       }
+      if (fields.length) throw new HttpError(422, 'Correct the highlighted stock changes.', fields)
       await item.save({ session })
       await recordAdjustment(item, req.user.id, changes, session)
       return item

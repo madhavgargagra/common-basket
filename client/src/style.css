@@ -270,6 +270,8 @@ input { width: 100%; min-height: 45px; padding: .62rem .7rem; background: var(--
 .reservation-timer { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .55rem; }
 .reservation-timer strong { font-size: var(--text-section); font-variant-numeric: tabular-nums; }
 .checkout-amount { font-size: var(--text-price); font-variant-numeric: tabular-nums; }
+.checkout-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; margin-top: .85rem; padding: .75rem; border-radius: .7rem; background: var(--wash); }
+.checkout-next > div { display: grid; gap: .15rem; }
 .summary .checkout-total { align-items: baseline; }
 .reservation-notice .button.order-payment-link { margin: 0; }
 #order-payment, #order-pickup { scroll-margin-block-start: .85rem; }
@@ -357,6 +359,11 @@ input { width: 100%; min-height: 45px; padding: .62rem .7rem; background: var(--
 .ops-panel .button:not(:disabled)[aria-pressed='true'] { background: var(--wash); }
 .ops-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: .7rem; }
 .ops-fields input { min-width: 0; }
+.ops-field { min-width: 0; }
+.ops-field [aria-invalid="true"] { border-color: var(--error-ink); }
+.ops-field .field-error { margin: .3rem 0 0; color: var(--error-ink); font-size: .875rem; line-height: 1.4; }
+.queue-refresh-error { padding: .65rem; margin-block: .5rem; border-radius: .65rem; background: var(--warm-wash); }
+.queue-refresh-error p { margin: 0 0 .4rem; }
 @media (max-width: 480px) {
   .ops-fields .dropdown { grid-column: 1 / -1; }
 }
@@ -483,6 +490,7 @@ code { letter-spacing: .12em; font-weight: 700; }
   .basket-review-link > span { display: grid; overflow-wrap: anywhere; }
   .basket-review-link > span:last-child { text-align: end; }
   .basket-review-link > span > span { color: var(--yellow); font-weight: 700; }
+  .checkout-next .button { width: 100%; }
   .pickup-verify .button { width: 100%; }
   .driver-trip-selected .trip-queue, .batch-selected .batch-queue { display: none; }
   .operations:has(.driver-trip-selected) > .page-heading {

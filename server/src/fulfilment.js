@@ -472,7 +472,7 @@ export function fulfilmentRoutes(config) {
   })
 
   router.post('/trips/:id/stops/:stopId/verify-pickup', ...delivery, limiter(60_000, 35), async (req, res) => {
-    const input = z.strictObject({ orderId: id, code: z.string().regex(/^\d{6}$/) }).parse(req.body)
+    const input = z.strictObject({ orderId: id, code: z.string().regex(/^\d{6}$/, 'Enter the six-digit pickup code.') }).parse(req.body)
     const collected = await transaction(async session => {
       const trip = await findRecord(Trip, req.params.id, driverScope(req.user)).session(session)
       const stop = getStop(trip, req.params.stopId)
@@ -482,7 +482,9 @@ export function fulfilmentRoutes(config) {
       }
       const order = await Order.findOne({ _id: input.orderId, tripId: trip.id, batchId: { $in: stop.batchIds },
         fulfilmentStatus: 'AT_PICKUP_POINT', pickupCode: input.code }).session(session)
-      if (!order) throw new HttpError(422, 'Invalid pickup code or order.')
+      if (!order) throw new HttpError(422, 'Invalid pickup code or order.', [{
+        path: 'code', message: 'The code did not match this pickup. Check the six digits and try again.'
+      }])
       const group = { tripId: trip.id, batchId: order.batchId, customerId: order.customerId,
         fulfilmentStatus: 'AT_PICKUP_POINT', pickupCode: input.code }
       const orders = await Order.find(group).select('_id').session(session)

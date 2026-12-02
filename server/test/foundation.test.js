@@ -178,6 +178,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await patch('/users/me/address', 422, { name: 'Customer', address: { ...address, pincode: '000000' } }, customer)
   const onboarding = await patch('/users/me/address', 200, { name: 'Customer', address }, customer)
   assert.equal(onboarding.data.pickupPoint.id, point._id)
+  assert.equal((await call('/pickup-points/me', 200, { token: customer })).data.pickupPoint.deliveryFeeCapPaise, 6000)
 
   const category = (await post('/admin/categories', 201, { name: 'Pantry', slug: 'pantry' }, admin)).data
   const product = (await post('/admin/products', 201, {
@@ -190,7 +191,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const stock = (await post('/inventory', 201, stockBody, managerToken)).data
   await post('/inventory', 403, { ...stockBody, warehouseId: other._id }, managerToken)
   await post('/inventory', 201, { ...stockBody, productId: later._id, warehouseId: other._id }, admin)
-  await patch('/inventory/' + stock._id, 422, { availableDelta: -6, reason: 'Invalid' }, managerToken)
+  const invalidStock = (await patch('/inventory/' + stock._id, 422, { availableDelta: -6, unavailableDelta: -1, reason: 'Invalid' }, managerToken)).data
+  assert.deepEqual(invalidStock.fields.map(field => field.path), ['availableDelta', 'unavailableDelta'])
+  assert.match(invalidStock.fields[0].message, /Only 5 units/)
   await patch('/inventory/' + stock._id, 200, { availableDelta: -2, unavailableDelta: 2, reason: 'Damage' }, managerToken)
   assert.equal(await InventoryAdjustment.countDocuments({ inventoryId: stock._id }), 2)
   assert.equal((await call('/inventory?search=rice-1', 200, { token: managerToken })).data.items[0]._id, stock._id)
@@ -405,6 +408,9 @@ test('password authentication and order lifecycle through trip settlement', { ti
       assert.equal((await call(groupedPath, 200, { token: driverToken })).data.total, 2)
       await Order.updateOne({ _id: orders[1] }, { pickupCode: code })
     }
+    const wrongCode = code === '000000' ? '000001' : '000000'
+    const rejected = await post(stopPath + '/verify-pickup', 422, { orderId: orders[0], code: wrongCode }, driverToken)
+    assert.equal(rejected.data.fields[0].path, 'code')
     const verified = await post(stopPath + '/verify-pickup', 200, { orderId: orders[0], code }, driverToken)
     assert.deepEqual(verified.data.orderIds.sort(), orders.sort())
     assert((await call(stopPath + '/orders', 200, { token: driverToken })).data.items.every(item => !item.customerPhone))

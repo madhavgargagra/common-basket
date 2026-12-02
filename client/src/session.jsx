@@ -138,7 +138,7 @@ const affectedPaths = {
   notifications: /^\/notifications(\/|$)/
 }
 
-export function useResource(path) {
+export function useResource(path, { keepDataOnError = false } = {}) {
   const { api, subscribe } = useSession()
   const [state, setState] = useState({ path: null, data: null, error: '' })
   const [version, setVersion] = useState(0)
@@ -159,9 +159,14 @@ export function useResource(path) {
     const controller = new AbortController()
     api(path, { signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setState({ path, data, error: '' }) })
-      .catch(error => { if (!controller.signal.aborted) setState({ path, data: null, error: error.message }) })
+      .catch(error => {
+        if (!controller.signal.aborted) setState(previous => ({
+          path, data: keepDataOnError && previous.path === path && (!error.status || error.status >= 500 || error.status === 429)
+            ? previous.data : null, error: error.message
+        }))
+      })
     return () => controller.abort()
-  }, [api, path, version])
+  }, [api, path, version, keepDataOnError])
   return state.path === path
     ? { ...state, loading: false, reload }
     : { data: null, error: '', loading: Boolean(path), reload }

@@ -101,7 +101,7 @@ export function networkRoutes(config) {
   })
   router.get('/pickup-points/me', auth, allow('CUSTOMER'), async (req, res) => {
     const point = req.user.address && await match(req.user.address.pincode)
-    res.json({ pickupPoint: customerPoint(point) ?? null })
+    res.json({ pickupPoint: point ? { ...customerPoint(point), deliveryFeeCapPaise: point.feeCapPaise } : null })
   })
 
   router.use('/admin', auth, allow('ADMIN'))

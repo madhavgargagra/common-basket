@@ -299,6 +299,10 @@ export function Cart() {
   const checkout = useRef(null)
   const subtotal = basket.reduce((total, entry) => total + entry.pricePaise * entry.quantity, 0)
   const units = basket.reduce((total, entry) => total + entry.quantity, 0)
+  const feeCap = pickup.data?.pickupPoint?.deliveryFeeCapPaise
+  const estimateKnown = Boolean(stock.data && Number.isFinite(feeCap) && (!useWallet || wallet.data))
+  const estimatedWallet = estimateKnown && useWallet ? Math.min(wallet.data.balancePaise, subtotal + feeCap) : 0
+  const estimatedDue = estimateKnown ? subtotal + feeCap - estimatedWallet : null
   async function reserve() {
     setBusy(true); setError('')
     const items = entries.map(entry => ({ productId: entry.id, quantity: entry.quantity }))
@@ -331,18 +335,26 @@ export function Cart() {
         </li>)}
       </ul><aside className="panel summary basket-summary" id="basket-summary" tabIndex={-1}>
         <h2>Basket summary</h2>
-        <dl><div className="checkout-total"><dt>Items subtotal</dt><dd className="checkout-amount">{money(subtotal)}</dd></div><div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div></dl>
+        <dl>
+          <div><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div>
+          <div><dt>Estimated delivery fee</dt><dd>{Number.isFinite(feeCap) ? `Up to ${money(feeCap)}` : 'Shown after reservation'}</dd></div>
+          <div><dt>Estimated wallet credit</dt><dd>{useWallet && !estimateKnown ? 'Shown after reservation' : estimatedWallet ? '−' + money(estimatedWallet) : 'Not applied'}</dd></div>
+          <div><dt>Pickup point</dt><dd>{pickup.data?.pickupPoint?.name || 'Checking…'}</dd></div>
+        </dl>
         <Feedback resource={wallet} loading="Checking wallet balance…" />
         {wallet.data && <label className="wallet-choice">
           <input type="checkbox" checked={useWallet} disabled={busy} onChange={event => setUseWallet(event.target.checked)} />
           <span>Use wallet credit <small className="muted">({money(wallet.data.balancePaise)} available)</small></span>
         </label>}
-        <p className="muted">Review your delivery fee and wallet credit before paying.</p>
+        <p className="muted field-note">The delivery fee can be lower if you’ve already paid it for this batch. You’ll review the exact total before paying.</p>
         <Feedback resource={pickup} />
         {pickup.data?.pickupPoint && <Feedback resource={stock} loading="Checking available stock…" />}
         {pickup.data && !pickup.data.pickupPoint && <Link to="/address">Choose a served address</Link>}
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !stock.data || shortStock}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
+        <div className="checkout-next">
+          <div><span>Estimated amount due</span><strong className="checkout-amount">{estimatedDue === null ? 'Shown after reservation' : `Up to ${money(estimatedDue)}`}</strong></div>
+          <button className="button button-dark" onClick={reserve} disabled={busy || Boolean(pending) || !stock.data || shortStock}>{busy ? 'Reserving…' : 'Reserve stock'}</button>
+        </div>
       </aside></div></>}
   </div>
 }
@@ -704,8 +716,8 @@ export function OrderDetail() {
       </div>
       <aside className="panel summary" id="order-payment" tabIndex={-1}><h2>Payment summary</h2>
         <dl><div><dt>Items subtotal</dt><dd>{money(order.subtotalPaise)}</dd></div>
-          <div><dt>Delivery fee</dt><dd>{money(order.deliveryFeePaise)}</dd></div>
-          <div><dt>Wallet credit applied</dt><dd>{money(order.walletPaise)}</dd></div>
+          <div><dt>{pendingPayment ? 'Reserved delivery fee' : 'Delivery fee'}</dt><dd>{money(order.deliveryFeePaise)}</dd></div>
+          <div><dt>Wallet credit applied</dt><dd>{order.walletPaise ? '−' + money(order.walletPaise) : money(0)}</dd></div>
           <div className="summary-total"><dt>{order.paymentStatus === 'PAID' ? order.gatewayPaise ? 'Paid through Razorpay' : 'Paid from wallet' : 'Due at checkout'}</dt>
             <dd>{money(order.paymentStatus === 'PAID' && !order.gatewayPaise ? order.walletPaise : order.gatewayPaise)}</dd></div>
         </dl>
@@ -744,7 +756,8 @@ export function OrderDetail() {
             })
             form.on('payment.failed', () => setError('The test payment failed. Try checkout again.'))
             form.open()
-          })}>{busy ? 'Please wait…' : order.gatewayPaise ? 'Open Razorpay test checkout' : 'Confirm order'}</button>
+          })}>{busy ? 'Please wait…' : order.gatewayPaise ? `Pay ${money(order.gatewayPaise)}` : 'Confirm order'}</button>
+          {order.gatewayPaise > 0 && <p className="muted field-note">Razorpay test checkout</p>}
           <button className="button button-outline" disabled={busy} onClick={reload}>Check payment status</button>
           <button className="text-button" disabled={busy} onClick={() => action(() => api('/orders/' + orderId + '/cancel', { method: 'POST' }))}>Cancel reservation</button>
         </div>}

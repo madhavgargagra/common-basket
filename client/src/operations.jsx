@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { Link, NavLink, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { dateTime, label, money } from './api'
 import { useResource, useSession } from './session'
@@ -29,11 +29,17 @@ const select = (name, title, values, props) => ({ name, title, options: values, 
 
 function Action({ title, path, method = 'POST', fields = [], payload = value => value, run, done, confirm, confirmLabel, keepValues = false, changedOnly = false, disabled = false, secondary = false }) {
   const { api } = useSession()
+  const feedbackId = useId()
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
+  const [fieldErrors, setFieldErrors] = useState({})
   const [confirming, setConfirming] = useState(false)
   const ready = fields.every(input => !input.options || input.options.length || input.props?.required === false)
-  return <form className={fields.length ? 'stack ops-form' : 'ops-action'} onChange={() => setConfirming(false)} onSubmit={async event => {
+  return <form className={fields.length ? 'stack ops-form' : 'ops-action'} onChange={event => {
+    setConfirming(false)
+    const name = event.target.name
+    if (fieldErrors[name]) setFieldErrors(previous => ({ ...previous, [name]: undefined }))
+  }} onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const form = event.currentTarget
@@ -51,6 +57,7 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
     }
     setConfirming(false)
     setFeedback(null)
+    setFieldErrors({})
     setBusy(true)
     try {
       let body = fields.length ? payload(Object.fromEntries(data), data) : payload(undefined)
@@ -70,16 +77,26 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
       }
       setFeedback({ message: typeof message === 'string' ? message : 'Saved.' })
     } catch (error) {
-      setFeedback({ message: error.message, error: true })
+      const inline = (error.fields ?? []).filter(issue => fields.some(input => !input.options && input.name === issue.path))
+      if (inline.length) {
+        setFieldErrors(Object.fromEntries(inline.map(issue => [issue.path, issue.message])))
+        form.elements.namedItem(inline[0].path)?.focus()
+      }
+      if (!inline.length || inline.length !== error.fields.length) setFeedback({ message: error.message, error: true })
     } finally { setBusy(false) }
   }}>
     {fields.length > 0 && <div className="ops-fields">{fields.map(input => input.options ?
       <FormDropdown key={input.name} name={input.name} label={input.title} options={input.options}
         placeholder={`Select ${input.title.toLowerCase()}`} {...input.props}
         onChange={value => { setConfirming(false); input.props?.onChange?.(value) }} /> :
-      <label key={input.name}>{input.title}
-        {input.multiline ? <textarea name={input.name} required {...input.props} /> : <input name={input.name} required {...input.props} />}
-      </label>)}</div>}
+      <div className="ops-field" key={input.name}>
+        <ActionField input={input} message={fieldErrors[input.name]} errorId={feedbackId + input.name}
+          onInvalid={input.name === 'code' ? event => {
+            event.preventDefault()
+            setFieldErrors({ code: 'Enter the six-digit pickup code.' })
+            event.currentTarget.focus()
+          } : undefined} />
+      </div>)}</div>}
     <div className="ops-confirm">
       {confirming && <p role="status" className="notice">{confirm}</p>}
       <div className="ops-inline-actions">
@@ -89,6 +106,17 @@ function Action({ title, path, method = 'POST', fields = [], payload = value => 
     </div>
     {feedback && <p className={feedback.error ? 'error' : 'muted'} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
   </form>
+}
+
+function ActionField({ input, message, errorId, onInvalid }) {
+  const Control = input.multiline ? 'textarea' : 'input'
+  return <>
+    <label>{input.title}<Control name={input.name} required {...input.props} onInvalid={onInvalid}
+      aria-invalid={message ? true : undefined} aria-describedby={message
+        ? [input.props?.['aria-describedby'], errorId].filter(Boolean).join(' ')
+        : input.props?.['aria-describedby']} /></label>
+    {message && <p id={errorId} className="field-error" role="alert">{message}</p>}
+  </>
 }
 
 function BulkListAction({ title, listPath, nested, eligible, apply, done, confirm, fields, disabled }) {
@@ -134,14 +162,19 @@ function EditRecord({ title, path, item, summary, fields, payload, done, childre
 
 function List({ resource, empty = 'No records yet.', children }) {
   if (resource.loading) return <p role="status">Loading…</p>
-  if (resource.error) return <p role="alert">{resource.error}</p>
-  if (!resource.data?.items.length) return <p className="muted">{empty}</p>
-  return <ul className="item-list ops-list">{resource.data.items.map(item => <li key={recordId(item)}>{children(item)}</li>)}</ul>
+  return <>
+    {resource.error && <div className="queue-refresh-error" role="alert">
+      <p>{resource.data ? 'Could not refresh this list. The last loaded records are shown below.' : resource.error}</p>
+      <button type="button" className="button button-outline" onClick={resource.reload}>Retry</button>
+    </div>}
+    {resource.data?.items.length ? <ul className="item-list ops-list">{resource.data.items.map(item => <li key={recordId(item)}>{children(item)}</li>)}</ul>
+      : !resource.error && <p className="muted">{empty}</p>}
+  </>
 }
 
 function useList(path) {
   const [page, setPage] = useState(1)
-  const resource = useResource(path + (path.includes('?') ? '&' : '?') + `page=${page}`)
+  const resource = useResource(path + (path.includes('?') ? '&' : '?') + `page=${page}`, { keepDataOnError: true })
   useEffect(() => {
     if (resource.data) setPage(current => Math.min(current, Math.max(1, Math.ceil(resource.data.total / resource.data.limit))))
   }, [resource.data])
@@ -363,7 +396,8 @@ function Stock({ admin }) {
         <p className="muted">Enter changes to the counts. Use a minus sign to subtract stock.</p>
         <Action title="Adjust stock" path={`/inventory/${recordId(item)}`} method="PATCH" fields={[
           number('availableDelta', 'Available change', { defaultValue: 0 }), number('unavailableDelta', 'Unavailable change', { defaultValue: 0 }), reason
-        ]} payload={data => ({ ...data, availableDelta: Number(data.availableDelta), unavailableDelta: Number(data.unavailableDelta) })} done={stock.reload} />
+        ]} payload={data => ({ ...data, availableDelta: Number(data.availableDelta), unavailableDelta: Number(data.unavailableDelta) })}
+          done={updated => { stock.reload(); return `Stock adjusted. ${updated.available} available · ${updated.unavailable} unavailable.` }} />
       </details>}</List><Pager resource={stock} />
     </Panel>
     {admin && <Panel title="Stock a product">
@@ -409,10 +443,12 @@ function Batches({ admin }) {
 function BatchDetail({ id, admin, reloadList, queueSearch }) {
   const [page, setPage] = useState(1)
   const path = `/batches/${id}`
-  const detail = useResource(`${path}?page=${page}`)
+  const detail = useResource(`${path}?page=${page}`, { keepDataOnError: true })
   const reload = () => { detail.reload(); reloadList() }
+  const [savedStatus, setSavedStatus] = useState('')
+  const updateStatus = status => { setSavedStatus(`Batch updated to ${label(status).toLowerCase()}.`); reload() }
   const batch = detail.data?.batch
-  const orders = { ...detail, data: detail.data?.orders, page, setPage }
+  const orders = { ...detail, data: detail.data?.orders, error: '', page, setPage }
   const picking = detail.data?.picking
   const payments = detail.data?.payments
   const heading = useRef(null)
@@ -421,9 +457,11 @@ function BatchDetail({ id, admin, reloadList, queueSearch }) {
     <Link className="back-link" to={{ pathname: '/operations/batches', search: queueSearch }}>← Batch queue</Link>
     <h2 ref={heading} tabIndex={-1}>Batch {id.slice(-8)}</h2>
     {detail.loading && <p role="status">Loading batch…</p>}
-    {detail.error && <p role="alert">{detail.error}</p>}
+    {detail.error && <div className="queue-refresh-error" role="alert"><p>{batch ? 'Could not refresh this batch. The last loaded details are shown below.' : detail.error}</p>
+      <button className="button button-outline" type="button" onClick={detail.reload}>Retry</button></div>}
     {batch && <>
       <p className="status-pill">{label(batch.status)}</p>
+      {savedStatus && <p className="notice" role="status">{savedStatus}</p>}
       <p>{batch.customerCount} {batch.customerCount === 1 ? 'customer' : 'customers'} · {batch.orderCount} {batch.orderCount === 1 ? 'checkout' : 'checkouts'}</p>
       {payments && <dl className="batch-payment">
         <div><dt>Total payments collected</dt><dd>{money(payments.gatewayPaise + payments.walletPaise)}</dd></div>
@@ -432,9 +470,9 @@ function BatchDetail({ id, admin, reloadList, queueSearch }) {
       </dl>}
       {payments && <p className="muted">Amounts before refunds and settlement credits.</p>}
       {batch.isHeld && <p className="notice">On hold · {label(batch.heldReason) || 'Awaiting another trip'}</p>}
-      {admin && batch.status === 'OPEN' && <Action title="Lock batch early" path={path + '/trigger'} fields={[field('reason', 'Reason for locking')]} confirm="Lock this batch to new orders?" done={reload} />}
-      {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={reload} />}
-      {batch.status === 'PREPARING' && <Action title="Mark ready for trip" path={path + '/prepare'} payload={() => ({ status: 'READY_FOR_TRIP' })} done={reload} />}
+      {admin && batch.status === 'OPEN' && <Action title="Lock batch early" path={path + '/trigger'} fields={[field('reason', 'Reason for locking')]} confirm="Lock this batch to new orders?" done={() => updateStatus('LOCKED')} />}
+      {batch.status === 'LOCKED' && <Action title="Start preparing" path={path + '/prepare'} payload={() => ({ status: 'PREPARING' })} done={() => updateStatus('PREPARING')} />}
+      {batch.status === 'PREPARING' && <Action title="Mark ready for trip" path={path + '/prepare'} payload={() => ({ status: 'READY_FOR_TRIP' })} done={() => updateStatus('READY_FOR_TRIP')} />}
       {picking && <div className="notice batch-packing">
         <span role="status">{picking.packed} of {picking.total} product lines packed · {picking.total - picking.packed} remaining</span>
         {picking.total > 0 && <progress aria-label="Product lines packed" value={picking.packed} max={picking.total} />}

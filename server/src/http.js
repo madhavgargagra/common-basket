@@ -1,9 +1,10 @@
 import { ZodError, z } from 'zod'
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, fields) {
     super(message)
     this.status = status
+    this.fields = fields
   }
 }
 
@@ -29,7 +30,7 @@ export function errorHandler(error, req, res, next) {
   if (error.name === 'VersionError') return res.status(409).json({ error: 'The record changed. Reload and retry.' })
   if (error.name === 'MulterError') return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: 'Invalid receipt upload.' })
   if (error.name === 'ValidationError') return res.status(400).json({ error: 'Invalid data.' })
-  if (error instanceof HttpError) return res.status(error.status).json({ error: error.message })
+  if (error instanceof HttpError) return res.status(error.status).json({ error: error.message, fields: error.fields })
   if (error.type === 'entity.parse.failed') return res.status(400).json({ error: 'Malformed JSON.' })
   if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body too large.' })
   console.error(JSON.stringify({ event: 'request_error', method: req.method, type: error.name }))
