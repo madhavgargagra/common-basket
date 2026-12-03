@@ -13,12 +13,6 @@ The React app lives in `client` and the Express API in `server`. Use the [demo s
 | Live frontend | [Common Basket storefront](https://common-basket-swart.vercel.app) |
 | Live backend | [Common Basket API health](https://common-basket-api.onrender.com/api/health) |
 
-| Team member | Contributions |
-| --- | --- |
-| Add name | Add work contributed |
-| Add name | Add work contributed |
-| Add name | Add work contributed |
-
 The demo uses a customer, an admin, a warehouse manager, and a driver. Use dedicated demo accounts with synthetic data and share their sign-in details with the evaluator through the course’s agreed channel. Keep real accounts, provider credentials, and environment files private.
 
 ## Tech stack
