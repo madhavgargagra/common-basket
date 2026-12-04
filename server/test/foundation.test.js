@@ -18,7 +18,6 @@ import { createSmsState } from '../src/services/sms-state.js'
 const origin = 'http://localhost:5173'
 const password = 'fixture-password-12345'
 const gatewayToken = randomBytes(32).toString('hex')
-const testRedis = process.env.SMS_TEST_REDIS_URL
 
 async function waitForEvent(socket, event, matches) {
   for await (const args of on(socket, event, { signal: AbortSignal.timeout(5000) })) {
@@ -26,20 +25,19 @@ async function waitForEvent(socket, event, matches) {
   }
 }
 
-test('production SMS requires pilot opt-in and TLS Redis', () => {
+test('production SMS requires pilot opt-in and works without Redis configuration', () => {
   const env = { NODE_ENV: 'production', MONGODB_URI: 'mongodb://localhost', JWT_SECRET: 'a'.repeat(32) }
   const pilot = { ...env, SMS_GATEWAY_TOKEN: gatewayToken, SMS_OTP_TEST_NUMBERS: '+16505550103' }
   assert.equal(loadConfig(env).SMS_PUBLIC_PILOT, false)
   assert.throws(() => loadConfig(pilot), /SMS_PUBLIC_PILOT/)
-  assert.throws(() => loadConfig({ ...pilot, SMS_PUBLIC_PILOT: 'true', REDIS_URL: 'redis://localhost' }), /TLS Redis/)
-  assert.equal(loadConfig({ ...pilot, SMS_PUBLIC_PILOT: 'true', REDIS_URL: 'rediss://localhost' }).SMS_PUBLIC_PILOT, true)
+  assert.throws(() => loadConfig({ ...env, SMS_PUBLIC_PILOT: 'true' }), /gateway token/)
+  assert.equal(loadConfig({ ...pilot, SMS_PUBLIC_PILOT: 'true' }).SMS_PUBLIC_PILOT, true)
 })
 
 test('password authentication and order lifecycle through trip settlement', { timeout: 120_000 }, async t => {
   const mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } })
-  let events, smsState
+  let events
   t.after(async () => {
-    smsState?.close()
     await events?.close()
     await mongoose.disconnect()
     await mongo.stop()
@@ -48,7 +46,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
     NODE_ENV: 'test', MONGODB_URI: mongo.getUri(), CLIENT_ORIGIN: origin,
     JWT_SECRET: 'access-test-secret'.repeat(3), SMS_GATEWAY_TOKEN: gatewayToken,
     SMS_OTP_TEST_NUMBERS: '+16505550101,+16505550103',
-    ...(testRedis && { SMS_PUBLIC_PILOT: 'true', REDIS_URL: testRedis }),
+    SMS_PUBLIC_PILOT: 'true',
     RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret', RAZORPAY_KEY_ID: 'rzp_test_fixture'
   })
   await connectDatabase(config.MONGODB_URI)
@@ -56,7 +54,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
   await User.create({ phone: '+16505550105', role: 'CUSTOMER' })
 
   events = realtime(config)
-  smsState = createSmsState(config)
+  const smsState = createSmsState(config)
   const server = createServer(createApp(config, {
     events, smsState,
     gateway: { createOrder: async order => ({ id: 'order_' + order.id, amount: order.gatewayPaise, currency: 'INR' }) },

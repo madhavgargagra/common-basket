@@ -30,8 +30,8 @@ export function loadConfig(env = process.env) {
   if (config.NODE_ENV === 'production' && config.SMS_GATEWAY_TOKEN && !config.SMS_PUBLIC_PILOT) {
     throw new Error('Set SMS_PUBLIC_PILOT=true to enable hosted SMS sign-in.')
   }
-  if (config.SMS_PUBLIC_PILOT && (!config.SMS_GATEWAY_TOKEN || !/^rediss:\/\//.test(config.REDIS_URL ?? ''))) {
-    throw new Error('Hosted SMS sign-in requires a gateway token, test numbers, and a TLS Redis URL.')
+  if (config.SMS_PUBLIC_PILOT && !config.SMS_GATEWAY_TOKEN) {
+    throw new Error('Hosted SMS sign-in requires a gateway token and test numbers.')
   }
   if (config.COOKIE_SAME_SITE === 'none' && config.NODE_ENV !== 'production') {
     throw new Error('SameSite=None requires a secure production cookie.')

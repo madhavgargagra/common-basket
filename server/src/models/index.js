@@ -72,6 +72,14 @@ export const Session = model('Session', new Schema({
 }, timestamps))
 Session.schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 
+export const SmsState = model('SmsState', new Schema({
+  _id: String,
+  revision: { type: String, required: true },
+  snapshot: { type: String, required: true },
+  expiresAt: { type: Date, required: true }
+}))
+SmsState.schema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+
 export const Audit = model('Audit', new Schema({
   actorId: { type: objectId, required: true, ref: 'User' },
   action: { type: String, required: true },

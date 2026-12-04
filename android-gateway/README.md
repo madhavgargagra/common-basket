@@ -4,12 +4,12 @@ The Android sender phone uses its SIM to text registered demo customers.
 
 ## Hosted pilot
 
-1. Deploy the backend and frontend changes before enabling the pilot. In Render, set `SMS_PUBLIC_PILOT=true`, `SMS_GATEWAY_TOKEN` to a fresh 64-character lowercase hexadecimal token, and `SMS_OTP_TEST_NUMBERS` to the comma-separated international phone numbers of consenting, registered test customers. Generate the token locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and enter it directly in Render and the Android app. Keep `NODE_ENV=production` and use the existing TLS `REDIS_URL` beginning with `rediss://`. Save all SMS settings together.
+1. Deploy the backend and frontend changes before enabling the pilot. In Render, set `SMS_PUBLIC_PILOT=true`, `SMS_GATEWAY_TOKEN` to a fresh 64-character lowercase hexadecimal token, and `SMS_OTP_TEST_NUMBERS` to the comma-separated international phone numbers of consenting, registered test customers. Generate the token locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and enter it directly in Render and the Android app. Keep `NODE_ENV=production`. Save all SMS settings together.
 2. Install the updated Android APK and open **Bulk Delivery SMS Gateway**. Enter `https://common-basket-api.onrender.com` and the Render gateway token. Tap **Start gateway** and leave the app open during testing. The sender phone and the recipients use their regular internet and cellular connections.
 3. On the deployed site, select **Sign in with an SMS code**, request a code with an approved customer number, and verify the received SMS. Sign out and try password sign-in. A number outside the allowlist cannot request an SMS.
 4. To stop the pilot, stop the gateway app and clear both SMS gateway values in Render with `SMS_PUBLIC_PILOT=false`. Save the settings together.
 
-The hosted gateway polls every ten seconds while the app is open. Run it during demo sessions to limit Redis usage. Redis preserves challenge state, cooldowns, and verification attempts across backend restarts. Each code expires five minutes after it was requested. Password sign-in remains available if the sender or Redis is offline.
+The hosted gateway polls every ten seconds while the app is open. MongoDB preserves challenge state, cooldowns, and verification attempts across backend restarts. Each code expires five minutes after it was requested. Password sign-in remains available if the sender is offline.
 
 ## Local demo
 

@@ -1,40 +1,43 @@
-import { createHash } from 'node:crypto'
-import Redis from 'ioredis'
+import { createHash, randomUUID } from 'node:crypto'
 import { HttpError } from '../http.js'
+import { SmsState } from '../models/index.js'
 
 export const newSmsState = () => ({ lastPoll: 0, recipients: {} })
 
 export function createSmsState(config) {
   if (!config.SMS_PUBLIC_PILOT) return
 
-  const redis = new Redis(config.REDIS_URL, {
-    lazyConnect: true, connectTimeout: 3000, commandTimeout: 3000, maxRetriesPerRequest: 1
-  })
-  redis.on('error', error => console.warn(JSON.stringify({ event: 'sms_redis_error', type: error.name })))
-  const key = 'common-basket:sms:' + createHash('sha256').update(config.SMS_GATEWAY_TOKEN).digest('hex')
-  // Compare the whole snapshot so simultaneous requests cannot claim or consume the same code.
-  redis.defineCommand('updateSmsState', { numberOfKeys: 1, lua: `
-    local current = redis.call('GET', KEYS[1])
-    if (current or '') ~= ARGV[1] then return 0 end
-    redis.call('SET', KEYS[1], ARGV[2], 'EX', 3600)
-    return 1
-  ` })
-
+  const key = createHash('sha256').update(config.SMS_GATEWAY_TOKEN).digest('hex')
   return {
     async update(mutate) {
       for (let attempt = 0; attempt < 8; attempt++) {
-        const raw = await redis.get(key).catch(unavailable)
-        const state = raw ? JSON.parse(raw) : newSmsState()
+        const current = await SmsState.findById(key).lean().catch(unavailable)
+        const before = current?.expiresAt > new Date() ? current.snapshot : JSON.stringify(newSmsState())
+        const state = JSON.parse(before)
         const result = mutate(state)
-        const next = JSON.stringify(state)
-        if (next === raw || await redis.updateSmsState(key, raw ?? '', next).catch(unavailable)) return result
+        const snapshot = JSON.stringify(state)
+        if (snapshot === before) return result
+
+        // Match the revision so concurrent requests cannot claim or consume the same code.
+        const next = { snapshot, revision: randomUUID(), expiresAt: new Date(Date.now() + 3600_000) }
+        if (current) {
+          const write = await SmsState.updateOne({ _id: key, revision: current.revision }, { $set: next }).catch(unavailable)
+          if (write.matchedCount) return result
+        } else {
+          try {
+            await SmsState.create({ _id: key, ...next })
+            return result
+          } catch (error) {
+            if (error.code !== 11000) unavailable(error)
+          }
+        }
       }
       return unavailable()
-    },
-    close() { redis.disconnect() }
+    }
   }
 }
 
-function unavailable() {
+function unavailable(error) {
+  if (error) console.warn(JSON.stringify({ event: 'sms_state_error', type: error.name }))
   throw new HttpError(503, 'SMS sign-in is temporarily unavailable. Sign in with your password.')
 }
