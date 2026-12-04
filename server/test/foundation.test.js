@@ -45,7 +45,7 @@ test('password authentication and order lifecycle through trip settlement', { ti
   const config = loadConfig({
     NODE_ENV: 'test', MONGODB_URI: mongo.getUri(), CLIENT_ORIGIN: origin,
     JWT_SECRET: 'access-test-secret'.repeat(3), SMS_GATEWAY_TOKEN: gatewayToken,
-    SMS_OTP_TEST_NUMBERS: '+16505550101,+16505550103',
+    SMS_OTP_TEST_NUMBERS: '+16505550101,+16505550103,+16505550108,+16505550109',
     SMS_PUBLIC_PILOT: 'true',
     RAZORPAY_WEBHOOK_SECRET: 'test-webhook-secret', RAZORPAY_KEY_ID: 'rzp_test_fixture'
   })
@@ -131,6 +131,16 @@ test('password authentication and order lifecycle through trip settlement', { ti
   assert.equal(smsSession.data.user.id, customerRecord.id)
   await call('/auth/logout', 204, { method: 'POST', cookie: smsSession.cookie })
   await post('/auth/sms/verify', 401, check)
+  for (const [phone, role] of [['+16505550108', 'WAREHOUSE_MANAGER'], ['+16505550109', 'DELIVERY']]) {
+    await User.create({ phone, role, passwordHash: customerRecord.passwordHash })
+    const { data: { challengeId } } = await post('/auth/sms/request', 202, { phone })
+    const { data: staffJob } = await post(claimPath, 200, {}, gatewayToken)
+    assert.equal(staffJob.phone, phone)
+    assert.equal(staffJob.jobId, challengeId)
+    const staffCode = staffJob.message.match(/\b\d{6}\b/)[0]
+    const { data: staffSession } = await post('/auth/sms/verify', 200, { challengeId, code: staffCode })
+    assert.equal(staffSession.user.role, role)
+  }
   const adminSession = await login('+16505550101', 'ADMIN')
   const admin = adminSession.data.accessToken
   const warehouse = (await post('/admin/warehouses', 201, { name: 'Main', address: 'Warehouse road' }, admin)).data

@@ -6,7 +6,11 @@ import { newSmsState } from '../services/sms-state.js'
 
 const codeLifetime = 5 * 60_000
 
-const allowedAccount = { role: 'CUSTOMER', active: true, passwordHash: { $type: 'string' } }
+const allowedAccount = {
+  role: { $in: ['CUSTOMER', 'WAREHOUSE_MANAGER', 'DELIVERY'] },
+  active: true,
+  passwordHash: { $type: 'string' }
+}
 
 const requestBody = z.strictObject({ phone })
 
@@ -70,7 +74,7 @@ export function createSmsDemoController(config, createSession, sharedState) {
   const requestCode = async (req, res) => {
     const { phone: number } = requestBody.parse(req.body)
     const key = recipientKey(number)
-    const denied = () => new HttpError(403, 'SMS sign-in is limited to registered demo customers.')
+    const denied = () => new HttpError(403, 'SMS sign-in is limited to approved demo accounts.')
     if (!allowed.has(key)) throw denied()
     const user = await User.findOne({ phone: number, ...allowedAccount }).select('sessionVersion')
     if (!user) throw denied()
